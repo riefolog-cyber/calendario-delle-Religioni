@@ -6,52 +6,53 @@ interface ThemeContextType {
   theme: Theme;
   effectiveTheme: 'light' | 'dark';
   setTheme: (theme: Theme) => void;
-  toggleTheme: () => void;
 }
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
-export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [theme, setThemeState] = useState<Theme>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('edureligioni_theme') as Theme;
-      if (saved === 'light' || saved === 'dark' || saved === 'system') {
-        return saved;
-      }
+function getInitialTheme(): Theme {
+  if (typeof window === 'undefined') return 'system';
+  try {
+    const saved = localStorage.getItem('edureligioni_theme');
+    if (saved === 'light' || saved === 'dark' || saved === 'system') {
+      return saved;
     }
-    return 'system';
-  });
+  } catch {
+    // Ignore storage access errors
+  }
+  return 'system';
+}
 
-  const [effectiveTheme, setEffectiveTheme] = useState<'light' | 'dark'>('light');
+function resolveEffectiveTheme(theme: Theme): 'light' | 'dark' {
+  if (theme === 'dark') return 'dark';
+  if (theme === 'light') return 'light';
+  if (typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+    return 'dark';
+  }
+  return 'light';
+}
+
+export function ThemeProvider({ children }: { children: React.ReactNode }) {
+  const [theme, setThemeState] = useState<Theme>(getInitialTheme);
+  const [effectiveTheme, setEffectiveTheme] = useState<'light' | 'dark'>(() =>
+    resolveEffectiveTheme(getInitialTheme())
+  );
 
   useEffect(() => {
     const root = document.documentElement;
 
     const applyTheme = () => {
-      let isDark = false;
-      if (theme === 'dark') {
-        isDark = true;
-      } else if (theme === 'light') {
-        isDark = false;
-      } else {
-        isDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-      }
-
-      setEffectiveTheme(isDark ? 'dark' : 'light');
-      if (isDark) {
-        root.classList.add('dark');
-      } else {
-        root.classList.remove('dark');
-      }
+      const resolved = resolveEffectiveTheme(theme);
+      setEffectiveTheme(resolved);
+      root.classList.toggle('dark', resolved === 'dark');
     };
 
     applyTheme();
 
     if (theme === 'system') {
       const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
-      const handleChange = () => applyTheme();
-      mediaQuery.addEventListener('change', handleChange);
-      return () => mediaQuery.removeEventListener('change', handleChange);
+      mediaQuery.addEventListener('change', applyTheme);
+      return () => mediaQuery.removeEventListener('change', applyTheme);
     }
   }, [theme]);
 
@@ -59,21 +60,13 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     setThemeState(newTheme);
     try {
       localStorage.setItem('edureligioni_theme', newTheme);
-    } catch (e) {
-      console.error(e);
-    }
-  };
-
-  const toggleTheme = () => {
-    if (effectiveTheme === 'dark') {
-      setTheme('light');
-    } else {
-      setTheme('dark');
+    } catch {
+      // Ignore storage quota errors
     }
   };
 
   return (
-    <ThemeContext.Provider value={{ theme, effectiveTheme, setTheme, toggleTheme }}>
+    <ThemeContext.Provider value={{ theme, effectiveTheme, setTheme }}>
       {children}
     </ThemeContext.Provider>
   );

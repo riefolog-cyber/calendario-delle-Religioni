@@ -1,22 +1,40 @@
 import 'dotenv/config';
 import fs from 'node:fs';
 import path from 'node:path';
-import express, { type Request, type Response } from 'express';
+import express, { type Request, type Response, type NextFunction } from 'express';
 import Database from 'better-sqlite3';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI } from '@google/genai';
 
 const PORT = Number(process.env.PORT) || 3000;
-const PRIMARY_MODEL = 'gemini-4-hydrogen';
-const FALLBACK_MODEL = 'gemini-3.1-flash-lite';
+const PRIMARY_MODEL = 'gemini-helium';
+const FALLBACK_MODEL = 'gemini-3.5-flash-lite';
+const MODEL_TIMEOUT_MS = 25000;
+const CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+const MAX_CACHE_ROWS = 500;
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const RATE_LIMIT_MAX_REQUESTS = 45;
+
+const ALLOWED_RELIGIONS = new Set([
+  'Cristianesimo',
+  'Ebraismo',
+  'Islam',
+  'Induismo',
+  'Buddhismo',
+  'Sikhismo',
+  'Taoismo',
+  'Shintoismo',
+]);
 
 // -------------------------------------------------------------
-// Server-side SQLite + in-memory cache + in-flight deduplication
+// Server-side SQLite + bounded memory cache + in-flight dedup
 // -------------------------------------------------------------
-const memoryCache = new Map<string, string>();
+const memoryCache = new Map<string, { payload: string; createdAt: number }>();
 const inFlightRequests = new Map<string, Promise<unknown>>();
 
+let sqliteDb: { close: () => void } | null = null;
 let selectStmt: { get: (key: string) => Record<string, unknown> | undefined } | null = null;
 let upsertStmt: { run: (key: string, payload: string, createdAt: number) => void } | null = null;
+let pruneStmt: { run: (maxRows: number) => void } | null = null;
 
 try {
   const dataDir = path.resolve(process.cwd(), '.data');
@@ -24,36 +42,54 @@ try {
     fs.mkdirSync(dataDir, { recursive: true });
   }
   const sqlite = new Database(path.join(dataDir, 'edureligioni.db'));
+  sqliteDb = sqlite;
   sqlite.pragma('journal_mode = WAL');
   sqlite.exec(`
     CREATE TABLE IF NOT EXISTS ai_cache (
       cache_key TEXT PRIMARY KEY,
       payload TEXT NOT NULL,
       created_at INTEGER NOT NULL
-    )
+    );
+    CREATE INDEX IF NOT EXISTS idx_ai_cache_created_at ON ai_cache(created_at DESC);
   `);
-  selectStmt = sqlite.prepare('SELECT payload FROM ai_cache WHERE cache_key = ?');
+  selectStmt = sqlite.prepare('SELECT payload, created_at FROM ai_cache WHERE cache_key = ?');
   upsertStmt = sqlite.prepare(
     'INSERT OR REPLACE INTO ai_cache (cache_key, payload, created_at) VALUES (?, ?, ?)'
   );
+  pruneStmt = sqlite.prepare(`
+    DELETE FROM ai_cache
+    WHERE cache_key NOT IN (
+      SELECT cache_key FROM ai_cache ORDER BY created_at DESC LIMIT ?
+    )
+  `);
 } catch (err) {
   console.warn('[EduReligioni] SQLite cache unavailable, using memory cache:', err);
 }
 
 function getCachedPayload<T>(key: string): T | null {
+  const now = Date.now();
   const mem = memoryCache.get(key);
   if (mem) {
-    try {
-      return JSON.parse(mem) as T;
-    } catch {
+    if (now - mem.createdAt > CACHE_TTL_MS) {
       memoryCache.delete(key);
+    } else {
+      try {
+        return JSON.parse(mem.payload) as T;
+      } catch {
+        memoryCache.delete(key);
+      }
     }
   }
   if (selectStmt) {
     try {
       const row = selectStmt.get(key);
-      if (row && typeof row.payload === 'string') {
-        memoryCache.set(key, row.payload);
+      const createdAt = typeof row?.created_at === 'number' ? row.created_at : 0;
+      if (row && typeof row.payload === 'string' && now - createdAt <= CACHE_TTL_MS) {
+        if (memoryCache.size >= MAX_CACHE_ROWS) {
+          const oldestKey = memoryCache.keys().next().value;
+          if (oldestKey) memoryCache.delete(oldestKey);
+        }
+        memoryCache.set(key, { payload: row.payload, createdAt });
         return JSON.parse(row.payload) as T;
       }
     } catch {
@@ -66,13 +102,56 @@ function getCachedPayload<T>(key: string): T | null {
 function setCachedPayload(key: string, data: unknown): void {
   try {
     const serialized = JSON.stringify(data);
-    memoryCache.set(key, serialized);
+    const now = Date.now();
+    if (memoryCache.size >= MAX_CACHE_ROWS) {
+      const oldestKey = memoryCache.keys().next().value;
+      if (oldestKey) memoryCache.delete(oldestKey);
+    }
+    memoryCache.set(key, { payload: serialized, createdAt: now });
     if (upsertStmt) {
-      upsertStmt.run(key, serialized, Date.now());
+      upsertStmt.run(key, serialized, now);
+      pruneStmt?.run(MAX_CACHE_ROWS);
     }
   } catch {
     // Ignore write failure
   }
+}
+
+// -------------------------------------------------------------
+// Lightweight in-memory sliding-window rate limiter for /api/*
+// -------------------------------------------------------------
+const ipBuckets = new Map<string, number[]>();
+
+function apiRateLimiter(req: Request, res: Response, next: NextFunction): void {
+  const now = Date.now();
+  const ip = req.ip || req.socket.remoteAddress || 'unknown';
+  const windowStart = now - RATE_LIMIT_WINDOW_MS;
+
+  const timestamps = (ipBuckets.get(ip) || []).filter((t) => t > windowStart);
+  if (timestamps.length >= RATE_LIMIT_MAX_REQUESTS) {
+    const retryAfterSec = Math.max(
+      1,
+      Math.ceil((timestamps[0] + RATE_LIMIT_WINDOW_MS - now) / 1000)
+    );
+    res.setHeader('Retry-After', String(retryAfterSec));
+    res.status(429).json({
+      error: 'Troppe richieste ravvicinate. Attendi qualche secondo prima di riprovare.',
+    });
+    return;
+  }
+
+  timestamps.push(now);
+  ipBuckets.set(ip, timestamps);
+
+  if (ipBuckets.size > 1000) {
+    for (const [key, list] of ipBuckets.entries()) {
+      if (list.length === 0 || list[list.length - 1] <= windowStart) {
+        ipBuckets.delete(key);
+      }
+    }
+  }
+
+  next();
 }
 
 // -------------------------------------------------------------
@@ -83,6 +162,7 @@ function isValidQuiz(quiz: unknown): boolean {
   const q = quiz as Record<string, unknown>;
   if (typeof q.domanda !== 'string' || !q.domanda.trim()) return false;
   if (!Array.isArray(q.opzioni) || q.opzioni.length < 2) return false;
+  if (!q.opzioni.every((o) => typeof o === 'string' && o.trim().length > 0)) return false;
   if (
     typeof q.rispostaCorretta !== 'number' ||
     !Number.isInteger(q.rispostaCorretta) ||
@@ -102,8 +182,11 @@ function isValidHolidayInsight(data: unknown): boolean {
     d.significato.trim().length > 0 &&
     Array.isArray(d.pratiche) &&
     d.pratiche.length > 0 &&
+    d.pratiche.every((p) => typeof p === 'string' && p.trim().length > 0) &&
     typeof d.collegamento === 'string' &&
+    d.collegamento.trim().length > 0 &&
     typeof d.domanda === 'string' &&
+    d.domanda.trim().length > 0 &&
     isValidQuiz(d.quiz)
   );
 }
@@ -119,16 +202,45 @@ function isValidDailyReflection(data: unknown): boolean {
     d.riflessione.trim().length > 0 &&
     Boolean(cit) &&
     typeof cit?.testo === 'string' &&
+    cit.testo.trim().length > 0 &&
     typeof cit?.autore === 'string' &&
+    cit.autore.trim().length > 0 &&
     typeof cit?.tradizione === 'string' &&
+    cit.tradizione.trim().length > 0 &&
     typeof d.domanda === 'string' &&
+    d.domanda.trim().length > 0 &&
     isValidQuiz(d.quiz)
   );
 }
 
 // -------------------------------------------------------------
-// Gemini API client (server-side only)
+// Gemini Interactions API client (server-side only, low-latency)
 // -------------------------------------------------------------
+let cachedAiClient: { apiKey: string; client: GoogleGenAI } | null = null;
+
+function getGeminiClient(): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    const err = new Error('GEMINI_API_KEY non configurata sul server.');
+    (err as Error & { statusCode?: number }).statusCode = 503;
+    throw err;
+  }
+  if (cachedAiClient && cachedAiClient.apiKey === apiKey) {
+    return cachedAiClient.client;
+  }
+  const client = new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      timeout: MODEL_TIMEOUT_MS,
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+  cachedAiClient = { apiKey, client };
+  return client;
+}
+
 function cleanAndParseJson(text: string | undefined): unknown {
   if (!text) {
     throw new Error('Risposta vuota dal servizio AI.');
@@ -139,8 +251,6 @@ function cleanAndParseJson(text: string | undefined): unknown {
     .trim();
   return JSON.parse(cleaned);
 }
-
-const MODEL_TIMEOUT_MS = 10000;
 
 function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -160,53 +270,51 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
   });
 }
 
-async function generateStructuredJson(prompt: string, schema: Record<string, unknown>): Promise<unknown> {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) {
-    const err = new Error('GEMINI_API_KEY non configurata sul server.');
-    (err as Error & { statusCode?: number }).statusCode = 503;
-    throw err;
-  }
+const PEDAGOGICAL_SYSTEM_INSTRUCTION =
+  'Sei un docente universitario di storia delle religioni e dialogo interculturale. Scrivi sempre in italiano impeccabile, inclusivo, storicamente rigoroso ma sintetico, adatto a studenti e docenti della scuola secondaria di secondo grado.';
 
-  const ai = new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      timeout: MODEL_TIMEOUT_MS,
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
+async function generateStructuredJson(
+  prompt: string,
+  schema: Record<string, unknown>
+): Promise<unknown> {
+  const ai = getGeminiClient();
 
   try {
-    const response = await withTimeout(
-      ai.models.generateContent({
+    const interaction = await withTimeout(
+      ai.interactions.create({
         model: PRIMARY_MODEL,
-        contents: prompt,
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: schema,
+        input: prompt,
+        system_instruction: PEDAGOGICAL_SYSTEM_INSTRUCTION,
+        generation_config: { thinking_level: 'minimal' },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema,
         },
+        store: false,
       }),
       MODEL_TIMEOUT_MS,
       PRIMARY_MODEL
     );
-    return cleanAndParseJson(response.text);
+    return cleanAndParseJson(interaction.output_text);
   } catch (primaryErr) {
     console.warn(`[EduReligioni] ${PRIMARY_MODEL} fallback triggered:`, primaryErr);
-    const fallbackResponse = await withTimeout(
-      ai.models.generateContent({
+    const fallbackInteraction = await withTimeout(
+      ai.interactions.create({
         model: FALLBACK_MODEL,
-        contents: prompt,
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: schema,
+        input: prompt,
+        system_instruction: PEDAGOGICAL_SYSTEM_INSTRUCTION,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema,
         },
+        store: false,
       }),
       MODEL_TIMEOUT_MS,
       FALLBACK_MODEL
     );
-    return cleanAndParseJson(fallbackResponse.text);
+    return cleanAndParseJson(fallbackInteraction.output_text);
   }
 }
 
@@ -256,7 +364,10 @@ function sanitizeInput(value: unknown, maxLen: number): string {
     .slice(0, maxLen);
 }
 
-function normalizeServerError(err: unknown, defaultMessage: string): { status: number; message: string } {
+function normalizeServerError(
+  err: unknown,
+  defaultMessage: string
+): { status: number; message: string } {
   const explicitStatus = (err as { statusCode?: number })?.statusCode;
   const rawMessage = err instanceof Error ? err.message : '';
 
@@ -284,23 +395,106 @@ function normalizeServerError(err: unknown, defaultMessage: string): { status: n
   };
 }
 
+const HOLIDAY_INSIGHT_SCHEMA = {
+  type: 'object',
+  properties: {
+    significato: {
+      type: 'string',
+      description:
+        'Il significato storico e spirituale della festività (3-4 paragrafi ben separati da newline).',
+    },
+    pratiche: {
+      type: 'array',
+      items: { type: 'string' },
+      description: 'Almeno 4 pratiche, simboli e tradizioni dettagliate con il loro significato.',
+    },
+    collegamento: {
+      type: 'string',
+      description: 'Collegamento interdisciplinare con arte, letteratura, filosofia o storia.',
+    },
+    domanda: {
+      type: 'string',
+      description: 'Domanda stimolante per il dibattito in classe.',
+    },
+    quiz: {
+      type: 'object',
+      properties: {
+        domanda: { type: 'string' },
+        opzioni: { type: 'array', items: { type: 'string' } },
+        rispostaCorretta: { type: 'integer' },
+        spiegazione: { type: 'string' },
+      },
+      required: ['domanda', 'opzioni', 'rispostaCorretta', 'spiegazione'],
+    },
+  },
+  required: ['significato', 'pratiche', 'collegamento', 'domanda', 'quiz'],
+};
+
+const DAILY_REFLECTION_SCHEMA = {
+  type: 'object',
+  properties: {
+    tema: { type: 'string' },
+    riflessione: { type: 'string' },
+    citazione: {
+      type: 'object',
+      properties: {
+        testo: { type: 'string' },
+        autore: { type: 'string' },
+        tradizione: { type: 'string' },
+      },
+      required: ['testo', 'autore', 'tradizione'],
+    },
+    domanda: { type: 'string' },
+    quiz: {
+      type: 'object',
+      properties: {
+        domanda: { type: 'string' },
+        opzioni: { type: 'array', items: { type: 'string' } },
+        rispostaCorretta: { type: 'integer' },
+        spiegazione: { type: 'string' },
+      },
+      required: ['domanda', 'opzioni', 'rispostaCorretta', 'spiegazione'],
+    },
+  },
+  required: ['tema', 'riflessione', 'citazione', 'domanda', 'quiz'],
+};
+
 // -------------------------------------------------------------
 // Express server setup
 // -------------------------------------------------------------
 async function startServer() {
   const app = express();
   app.disable('x-powered-by');
+  app.set('trust proxy', 1);
+
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
     next();
   });
+
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
+
   app.use(express.json({ limit: '32kb' }));
+
+  // Graceful malformed JSON error handler
+  app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
+    if (err && typeof err === 'object' && 'type' in err && (err as { type?: string }).type === 'entity.parse.failed') {
+      res.status(400).json({ error: 'Formato della richiesta JSON non valido.' });
+      return;
+    }
+    next(err);
+  });
 
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({ status: 'ok' });
   });
 
-  app.post('/api/holiday-insight', async (req: Request, res: Response) => {
+  app.post('/api/holiday-insight', apiRateLimiter, async (req: Request, res: Response) => {
     const holidayName = sanitizeInput(req.body?.holidayName, 120);
     const religion = sanitizeInput(req.body?.religion, 80);
     const forceRefresh = req.body?.forceRefresh === true;
@@ -310,51 +504,22 @@ async function startServer() {
       return;
     }
 
+    if (!ALLOWED_RELIGIONS.has(religion)) {
+      res.status(400).json({ error: 'Tradizione religiosa non riconosciuta.' });
+      return;
+    }
+
     const cacheKey = `holiday:${holidayName.toLowerCase()}:${religion.toLowerCase()}`;
 
-    const prompt = `Sei un docente universitario di storia delle religioni che sta preparando una scheda didattica approfondita per la festività "${holidayName}" (${religion}).
-La scheda è destinata a studenti di una scuola secondaria di secondo grado. Sii chiaro, coinvolgente, storicamente accurato e offri dettagli ricchi ma accessibili. Sviluppa il contesto storico, il significato teologico o spirituale, l'analisi dei simboli e delle pratiche, e crea collegamenti interdisciplinari stimolanti. Includi un breve quiz a risposta multipla (4 opzioni, indice rispostaCorretta da 0 a 3) per verificare la comprensione.`;
-
-    const schema = {
-      type: Type.OBJECT,
-      properties: {
-        significato: {
-          type: Type.STRING,
-          description: 'Il significato storico e spirituale della festività (3-4 paragrafi ben separati da newline).',
-        },
-        pratiche: {
-          type: Type.ARRAY,
-          items: { type: Type.STRING },
-          description: 'Almeno 4 pratiche, simboli e tradizioni dettagliate con il loro significato.',
-        },
-        collegamento: {
-          type: Type.STRING,
-          description: 'Collegamento interdisciplinare con arte, letteratura, filosofia o storia.',
-        },
-        domanda: {
-          type: Type.STRING,
-          description: 'Domanda stimolante per il dibattito in classe.',
-        },
-        quiz: {
-          type: Type.OBJECT,
-          properties: {
-            domanda: { type: Type.STRING },
-            opzioni: { type: Type.ARRAY, items: { type: Type.STRING } },
-            rispostaCorretta: { type: Type.INTEGER },
-            spiegazione: { type: Type.STRING },
-          },
-          required: ['domanda', 'opzioni', 'rispostaCorretta', 'spiegazione'],
-        },
-      },
-      required: ['significato', 'pratiche', 'collegamento', 'domanda', 'quiz'],
-    };
+    const prompt = `Prepara una scheda didattica approfondita per la festività "${holidayName}" (${religion}).
+Sviluppa contesto storico, significato teologico o spirituale, simboli e pratiche rituali, collegamenti interdisciplinari con arte/letteratura/filosofia/storia, una domanda aperta per il dibattito in classe e un breve quiz a risposta multipla (4 opzioni, indice rispostaCorretta da 0 a 3).`;
 
     try {
       const result = await getOrGenerate(
         cacheKey,
         forceRefresh,
         isValidHolidayInsight,
-        () => generateStructuredJson(prompt, schema)
+        () => generateStructuredJson(prompt, HOLIDAY_INSIGHT_SCHEMA)
       );
       res.json(result);
     } catch (err: unknown) {
@@ -367,7 +532,7 @@ La scheda è destinata a studenti di una scuola secondaria di secondo grado. Sii
     }
   });
 
-  app.post('/api/daily-reflection', async (req: Request, res: Response) => {
+  app.post('/api/daily-reflection', apiRateLimiter, async (req: Request, res: Response) => {
     const dateStr = sanitizeInput(req.body?.dateStr, 60);
     const theme = sanitizeInput(req.body?.theme, 120);
     const tradition = sanitizeInput(req.body?.tradition, 120);
@@ -380,48 +545,18 @@ La scheda è destinata a studenti di una scuola secondaria di secondo grado. Sii
 
     const cacheKey = `daily:${dateStr.toLowerCase()}:${theme.toLowerCase()}`;
 
-    const prompt = `Sei un esperto di dialogo interreligioso e un docente di storia delle religioni. La data selezionata è ${dateStr}.
-Fornisci uno "Spunto di Riflessione Quotidiana" per studenti di scuola secondaria:
+    const prompt = `La data selezionata è ${dateStr}. Prepara uno "Spunto di Riflessione Quotidiana" interreligioso per la classe:
 1. Tema centrale: "${theme}".
-2. Prospettiva principale da cui attingere: "${tradition}".
-3. Prospettiva secondaria: metti in dialogo con un'altra tradizione religiosa o filosofica per trovare un punto in comune.
-Includi una citazione autentica, una domanda aperta per la classe e un quiz a risposta multipla (4 opzioni, indice rispostaCorretta da 0 a 3) sul tema.`;
-
-    const schema = {
-      type: Type.OBJECT,
-      properties: {
-        tema: { type: Type.STRING },
-        riflessione: { type: Type.STRING },
-        citazione: {
-          type: Type.OBJECT,
-          properties: {
-            testo: { type: Type.STRING },
-            autore: { type: Type.STRING },
-            tradizione: { type: Type.STRING },
-          },
-          required: ['testo', 'autore', 'tradizione'],
-        },
-        domanda: { type: Type.STRING },
-        quiz: {
-          type: Type.OBJECT,
-          properties: {
-            domanda: { type: Type.STRING },
-            opzioni: { type: Type.ARRAY, items: { type: Type.STRING } },
-            rispostaCorretta: { type: Type.INTEGER },
-            spiegazione: { type: Type.STRING },
-          },
-          required: ['domanda', 'opzioni', 'rispostaCorretta', 'spiegazione'],
-        },
-      },
-      required: ['tema', 'riflessione', 'citazione', 'domanda', 'quiz'],
-    };
+2. Prospettiva principale: "${tradition}".
+3. Metti in dialogo il tema con una seconda tradizione religiosa o filosofica evidenziando punti di incontro.
+Includi una citazione autentica (autore e tradizione), una domanda aperta per la classe e un quiz a risposta multipla (4 opzioni, indice rispostaCorretta da 0 a 3).`;
 
     try {
       const result = await getOrGenerate(
         cacheKey,
         forceRefresh,
         isValidDailyReflection,
-        () => generateStructuredJson(prompt, schema)
+        () => generateStructuredJson(prompt, DAILY_REFLECTION_SCHEMA)
       );
       res.json(result);
     } catch (err: unknown) {
@@ -443,15 +578,30 @@ Includi una citazione autentica, una domanda aperta per la classe e un quiz a ri
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir));
+    app.use(express.static(distDir, { maxAge: '7d' }));
     app.get('*', (_req: Request, res: Response) => {
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`[EduReligioni] Server active on http://0.0.0.0:${PORT}`);
   });
+
+  const shutdown = () => {
+    const forceTimer = setTimeout(() => process.exit(0), 3000);
+    forceTimer.unref();
+    server.close(() => {
+      try {
+        sqliteDb?.close();
+      } catch {
+        // Ignore
+      }
+      process.exit(0);
+    });
+  };
+  process.once('SIGTERM', shutdown);
+  process.once('SIGINT', shutdown);
 }
 
 startServer().catch((err) => {

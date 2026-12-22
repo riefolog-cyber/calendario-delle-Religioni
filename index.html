@@ -3,19 +3,22 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>EduReligioni - Calendario Interreligioso Didattico 2026</title>
-    <meta name="description" content="Dashboard didattica interattiva con calendario annuale delle festività religiose, spunti di riflessione quotidiana e quiz per studenti e docenti." />
-    <meta property="og:title" content="EduReligioni - Calendario Interreligioso Didattico 2026" />
-    <meta property="og:description" content="Esplora le festività mondiali, spunti di riflessione interreligiosa quotidiani e quiz per la scuola secondaria." />
+    <title>EduReligioni — Almanacco Interreligioso Didattico 2026</title>
+    <meta name="description" content="Dashboard didattica interattiva con calendario annuale delle festività religiose, atlante comparativo, spunti quotidiani e quiz per studenti e docenti." />
+    <meta property="og:title" content="EduReligioni — Almanacco Interreligioso Didattico 2026" />
+    <meta property="og:description" content="Esplora le festività mondiali, spunti di riflessione interreligiosa quotidiani, atlante comparativo e quiz per la scuola secondaria." />
     <meta property="og:type" content="website" />
-    
-    <!-- Google Fonts: Fraunces (Display/Quotes) & Plus Jakarta Sans (Body/UI) -->
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,600;0,9..144,700;1,9..144,400&family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap" rel="stylesheet">
-    
+
+    <!-- Google Fonts: Fraunces (Editorial Display/Quotes) & Plus Jakarta Sans (Body/UI) -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;0,9..144,700;1,9..144,400;1,9..144,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+
     <script>
-      (function() {
+      (function () {
         try {
           var saved = localStorage.getItem('edureligioni_theme');
           var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
@@ -28,7 +31,7 @@
       })();
     </script>
   </head>
-  <body class="bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 antialiased selection:bg-indigo-600 selection:text-white transition-colors duration-200">
+  <body class="bg-[#F9F7F2] dark:bg-[#11100E] text-stone-900 dark:text-stone-100 antialiased selection:bg-[#1D3B8B] selection:text-white transition-colors duration-200">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

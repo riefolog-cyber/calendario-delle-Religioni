@@ -23,7 +23,6 @@ interface ProgressContextType {
   notesCount: number;
   markExplored: (dateKey: string) => void;
   recordQuizAttempt: (quizKey: string, isCorrect: boolean) => void;
-  isExplored: (dateKey: string) => boolean;
   getNote: (dateKey: string) => string;
   saveNote: (dateKey: string, text: string) => void;
   getAllNotesSorted: () => SavedLessonNote[];
@@ -116,11 +115,6 @@ export function ProgressProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
-  const isExplored = useCallback(
-    (dateKey: string) => state.exploredDates.includes(dateKey),
-    [state.exploredDates]
-  );
-
   const getNote = useCallback(
     (dateKey: string) => state.notes[dateKey] || '',
     [state.notes]
@@ -174,7 +168,6 @@ export function ProgressProvider({ children }: { children: React.ReactNode }) {
         notesCount,
         markExplored,
         recordQuizAttempt,
-        isExplored,
         getNote,
         saveNote,
         getAllNotesSorted,

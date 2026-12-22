@@ -30,7 +30,8 @@ export interface InsightResult<T> {
   source: 'ai' | 'curated';
 }
 
-// Client-side memory + sessionStorage cache for instant repeat access
+// Client-side bounded memory + sessionStorage cache for instant repeat access
+const MAX_MEMORY_ENTRIES = 150;
 const memoryCache = new Map<string, unknown>();
 
 function getFromCache<T>(key: string): T | null {
@@ -41,6 +42,10 @@ function getFromCache<T>(key: string): T | null {
     const stored = sessionStorage.getItem(`edureligioni_v2_${key}`);
     if (stored) {
       const parsed = JSON.parse(stored) as T;
+      if (memoryCache.size >= MAX_MEMORY_ENTRIES) {
+        const oldestKey = memoryCache.keys().next().value;
+        if (oldestKey) memoryCache.delete(oldestKey);
+      }
       memoryCache.set(key, parsed);
       return parsed;
     }
@@ -52,6 +57,10 @@ function getFromCache<T>(key: string): T | null {
 
 function saveToCache(key: string, data: unknown): void {
   try {
+    if (memoryCache.size >= MAX_MEMORY_ENTRIES) {
+      const oldestKey = memoryCache.keys().next().value;
+      if (oldestKey) memoryCache.delete(oldestKey);
+    }
     memoryCache.set(key, data);
     sessionStorage.setItem(`edureligioni_v2_${key}`, JSON.stringify(data));
   } catch {
@@ -59,7 +68,7 @@ function saveToCache(key: string, data: unknown): void {
   }
 }
 
-export function clearEntryCache(key: string): void {
+function clearEntryCache(key: string): void {
   memoryCache.delete(key);
   try {
     sessionStorage.removeItem(`edureligioni_v2_${key}`);
@@ -73,7 +82,7 @@ async function fetchFromServer<T>(
   body: Record<string, string | boolean>
 ): Promise<T> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 24000);
+  const timeout = setTimeout(() => controller.abort(), 45000);
 
   try {
     const response = await fetch(endpoint, {

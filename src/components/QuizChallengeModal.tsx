@@ -26,7 +26,6 @@ function buildSession(filter: TopicFilter): CuratedQuizItem[] {
     return getQuizSession('Tutte', 5);
   }
   if (filter === 'Dialogo Interreligioso') {
-    // getQuizSession accepts Religion | 'Tutte'; filter directly for Dialogue
     return getQuizSession('Tutte', 20).filter((q) => q.religion === 'Dialogo Interreligioso');
   }
   return getQuizSession(filter, 5);
@@ -114,7 +113,7 @@ export function QuizChallengeModal({ onClose }: QuizChallengeModalProps) {
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
         transition={{ duration: 0.18 }}
-        className="absolute inset-0 bg-slate-950/60 dark:bg-black/75 backdrop-blur-sm"
+        className="absolute inset-0 bg-stone-950/65 dark:bg-black/80 backdrop-blur-sm"
         onClick={onClose}
       />
 
@@ -124,18 +123,18 @@ export function QuizChallengeModal({ onClose }: QuizChallengeModalProps) {
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.96, y: 12 }}
         transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-        className="relative w-full max-w-2xl bg-white dark:bg-slate-900 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh] border border-slate-200 dark:border-slate-800"
+        className="relative w-full max-w-2xl bg-white dark:bg-[#1A1815] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh] border border-stone-200/90 dark:border-stone-800"
       >
         {/* Header */}
-        <div className="p-6 sm:p-7 bg-slate-900 dark:bg-slate-800 text-white flex items-start justify-between gap-4">
+        <div className="shrink-0 p-6 sm:p-7 bg-stone-900 dark:bg-[#141210] text-white flex items-start justify-between gap-4 border-b border-stone-800">
           <div>
-            <div className="text-xs font-semibold tracking-wide text-indigo-300 mb-1.5 flex items-center gap-2">
-              <Trophy className="w-4 h-4 text-amber-300" />
+            <div className="text-xs font-medium tracking-wide text-amber-300 mb-1.5 flex items-center gap-2">
+              <Trophy className="w-4 h-4 shrink-0" />
               <span>Verifica per la classe</span>
               {started && !isFinished && currentQuestion && (
                 <>
                   <span aria-hidden="true">·</span>
-                  <span className="tabular-nums text-slate-300">
+                  <span className="tabular-nums text-stone-300">
                     Domanda {currentIdx + 1}/{questions.length}
                   </span>
                 </>
@@ -158,15 +157,15 @@ export function QuizChallengeModal({ onClose }: QuizChallengeModalProps) {
         </div>
 
         {/* Body */}
-        <div className="p-6 sm:p-8 overflow-y-auto flex-1 bg-slate-50 dark:bg-slate-950/60 text-slate-900 dark:text-slate-100">
+        <div className="p-6 sm:p-8 overflow-y-auto flex-1 min-h-0 bg-[#F9F7F2] dark:bg-[#11100E] text-stone-900 dark:text-stone-100">
           {!started ? (
             /* Setup Screen */
             <div className="space-y-6">
               <div>
-                <h3 className="text-base font-bold text-slate-900 dark:text-white mb-1">
+                <h3 className="font-display text-lg font-bold text-stone-900 dark:text-stone-100 mb-1">
                   Scegli l’ambito della sfida
                 </h3>
-                <p className="text-sm text-slate-600 dark:text-slate-400">
+                <p className="text-sm text-stone-600 dark:text-stone-400 leading-relaxed">
                   Metti alla prova la classe su simboli, festività e valori condivisi tra le
                   tradizioni religiose.
                 </p>
@@ -179,17 +178,17 @@ export function QuizChallengeModal({ onClose }: QuizChallengeModalProps) {
                   className={cn(
                     'sm:col-span-2 p-3.5 rounded-xl border text-left transition-colors cursor-pointer flex items-center justify-between',
                     topic === 'Tutte'
-                      ? 'border-indigo-600 dark:border-indigo-500 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-950 dark:text-indigo-100'
-                      : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-indigo-400'
+                      ? 'border-[#1D3B8B] dark:border-blue-500 bg-[#EFF3FA] dark:bg-blue-950/40 text-[#1D3B8B] dark:text-blue-100'
+                      : 'border-stone-200/90 dark:border-stone-800 bg-white dark:bg-[#1A1815] hover:border-[#1D3B8B] dark:hover:border-blue-500'
                   )}
                 >
                   <div>
                     <div className="font-semibold text-sm">Tutte le tradizioni (Misto)</div>
-                    <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    <div className="text-xs text-stone-500 dark:text-stone-400 mt-0.5">
                       5 domande casuali estratte da tutto il percorso
                     </div>
                   </div>
-                  <Sparkles className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  <Sparkles className="w-4 h-4 text-[#1D3B8B] dark:text-blue-400 shrink-0" />
                 </button>
 
                 <button
@@ -198,12 +197,12 @@ export function QuizChallengeModal({ onClose }: QuizChallengeModalProps) {
                   className={cn(
                     'sm:col-span-2 p-3 rounded-xl border text-left transition-colors cursor-pointer flex items-center justify-between text-sm',
                     topic === 'Dialogo Interreligioso'
-                      ? 'border-indigo-600 dark:border-indigo-500 bg-indigo-50 dark:bg-indigo-950/40 font-semibold'
-                      : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-indigo-400'
+                      ? 'border-[#1D3B8B] dark:border-blue-500 bg-[#EFF3FA] dark:bg-blue-950/40 font-semibold text-[#1D3B8B] dark:text-blue-100'
+                      : 'border-stone-200/90 dark:border-stone-800 bg-white dark:bg-[#1A1815] hover:border-[#1D3B8B] dark:hover:border-blue-500'
                   )}
                 >
                   <span>🤝 Dialogo Interreligioso ed Etica Condivisa</span>
-                  <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                  <span className="text-xs text-stone-500 dark:text-stone-400 tabular-nums">
                     2 domande
                   </span>
                 </button>
@@ -216,15 +215,15 @@ export function QuizChallengeModal({ onClose }: QuizChallengeModalProps) {
                     className={cn(
                       'p-3 rounded-xl border text-left transition-colors cursor-pointer flex items-center justify-between text-sm',
                       topic === rel
-                        ? 'border-indigo-600 dark:border-indigo-500 bg-indigo-50 dark:bg-indigo-950/40 font-semibold'
-                        : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-indigo-400'
+                        ? 'border-[#1D3B8B] dark:border-blue-500 bg-[#EFF3FA] dark:bg-blue-950/40 font-semibold text-[#1D3B8B] dark:text-blue-100'
+                        : 'border-stone-200/90 dark:border-stone-800 bg-white dark:bg-[#1A1815] hover:border-[#1D3B8B] dark:hover:border-blue-500'
                     )}
                   >
                     <span className="flex items-center gap-2">
                       <span>{RELIGION_EMOJIS[rel]}</span>
                       <span>{rel}</span>
                     </span>
-                    <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                    <span className="text-xs text-stone-500 dark:text-stone-400 tabular-nums">
                       2 domande
                     </span>
                   </button>
@@ -234,7 +233,7 @@ export function QuizChallengeModal({ onClose }: QuizChallengeModalProps) {
               <button
                 type="button"
                 onClick={() => startNewRound(topic)}
-                className="w-full py-3.5 px-5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-sm font-semibold transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
+                className="w-full py-3.5 px-5 bg-[#1D3B8B] hover:bg-[#162D6B] dark:bg-blue-600 dark:hover:bg-blue-500 text-white rounded-xl text-sm font-semibold transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
               >
                 <Play className="w-4 h-4" />
                 <span>Inizia sfida ({topic === 'Tutte' ? '5 domande' : '2 domande'})</span>
@@ -242,19 +241,19 @@ export function QuizChallengeModal({ onClose }: QuizChallengeModalProps) {
             </div>
           ) : isFinished ? (
             /* Results Screen */
-            <div className="bg-white dark:bg-slate-900 p-6 sm:p-8 rounded-2xl border border-slate-200 dark:border-slate-800 text-center space-y-5">
-              <div className="w-14 h-14 mx-auto rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
+            <div className="bg-white dark:bg-[#1A1815] p-6 sm:p-8 rounded-2xl border border-stone-200/90 dark:border-stone-800 text-center space-y-5">
+              <div className="w-14 h-14 mx-auto rounded-2xl bg-[#EFF3FA] dark:bg-blue-950/60 text-[#1D3B8B] dark:text-blue-400 flex items-center justify-center">
                 <Trophy className="w-7 h-7" />
               </div>
 
               <div>
-                <p className="text-xs font-semibold uppercase tracking-wider text-indigo-600 dark:text-indigo-400 mb-1">
+                <p className="text-xs font-semibold uppercase tracking-wider text-[#1D3B8B] dark:text-blue-400 mb-1">
                   Sfida completata · {topic}
                 </p>
-                <h3 className="font-display text-3xl font-bold text-slate-900 dark:text-white tabular-nums">
+                <h3 className="font-display text-3xl font-bold text-stone-900 dark:text-stone-100 tabular-nums">
                   {sessionScore} su {questions.length} ({scorePercent}%)
                 </h3>
-                <p className="text-sm text-slate-600 dark:text-slate-400 mt-2 max-w-md mx-auto">
+                <p className="text-sm text-stone-600 dark:text-stone-400 mt-2 max-w-md mx-auto leading-relaxed">
                   {scorePercent >= 80
                     ? 'Ottima padronanza dei simboli, delle festività e del dialogo interculturale.'
                     : scorePercent >= 50
@@ -267,7 +266,7 @@ export function QuizChallengeModal({ onClose }: QuizChallengeModalProps) {
                 <button
                   type="button"
                   onClick={() => startNewRound(topic)}
-                  className="flex-1 py-3 px-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-sm font-semibold transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
+                  className="flex-1 py-3 px-4 bg-[#1D3B8B] hover:bg-[#162D6B] dark:bg-blue-600 dark:hover:bg-blue-500 text-white rounded-xl text-sm font-semibold transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
                 >
                   <RotateCcw className="w-4 h-4" />
                   <span>Rigioca stesso ambito</span>
@@ -275,7 +274,7 @@ export function QuizChallengeModal({ onClose }: QuizChallengeModalProps) {
                 <button
                   type="button"
                   onClick={() => setStarted(false)}
-                  className="flex-1 py-3 px-4 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 rounded-xl text-sm font-semibold transition-colors cursor-pointer"
+                  className="flex-1 py-3 px-4 bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-stone-800 dark:text-stone-200 rounded-xl text-sm font-semibold transition-colors cursor-pointer"
                 >
                   Cambia argomento
                 </button>
@@ -286,7 +285,7 @@ export function QuizChallengeModal({ onClose }: QuizChallengeModalProps) {
             <div className="space-y-6">
               {/* Progress Bar */}
               <div>
-                <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 mb-2 tabular-nums">
+                <div className="flex items-center justify-between text-xs text-stone-600 dark:text-stone-400 mb-2 tabular-nums">
                   <span>
                     {currentQuestion.religion !== 'Dialogo Interreligioso'
                       ? `${RELIGION_EMOJIS[currentQuestion.religion]} ${currentQuestion.religion}`
@@ -296,9 +295,9 @@ export function QuizChallengeModal({ onClose }: QuizChallengeModalProps) {
                     Punteggio: {sessionScore}/{questions.length}
                   </span>
                 </div>
-                <div className="h-2 w-full bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden">
+                <div className="h-2 w-full bg-stone-200 dark:bg-stone-800 rounded-full overflow-hidden">
                   <div
-                    className="h-full bg-indigo-600 dark:bg-indigo-500 transition-all duration-300"
+                    className="h-full bg-[#1D3B8B] dark:bg-blue-500 transition-all duration-300"
                     style={{
                       width: `${((currentIdx + (hasSubmitted ? 1 : 0)) / questions.length) * 100}%`,
                     }}
@@ -306,8 +305,8 @@ export function QuizChallengeModal({ onClose }: QuizChallengeModalProps) {
                 </div>
               </div>
 
-              <div className="bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-5">
-                <h3 className="font-display text-lg sm:text-xl font-semibold text-slate-900 dark:text-white leading-snug">
+              <div className="bg-white dark:bg-[#1A1815] p-6 rounded-2xl border border-stone-200/90 dark:border-stone-800 space-y-5">
+                <h3 className="font-display text-lg sm:text-xl font-semibold text-stone-900 dark:text-stone-100 leading-snug">
                   {currentQuestion.domanda}
                 </h3>
 
@@ -317,21 +316,21 @@ export function QuizChallengeModal({ onClose }: QuizChallengeModalProps) {
                     const isCorrect = idx === currentQuestion.rispostaCorretta;
 
                     let optionClass =
-                      'border-slate-200 dark:border-slate-800 hover:border-indigo-400 dark:hover:border-indigo-500 hover:bg-indigo-50/40 dark:hover:bg-indigo-950/30 text-slate-800 dark:text-slate-200 bg-white dark:bg-slate-900';
+                      'border-stone-200 dark:border-stone-800 hover:border-[#1D3B8B] dark:hover:border-blue-500 hover:bg-[#EFF3FA]/60 dark:hover:bg-blue-950/30 text-stone-800 dark:text-stone-200 bg-white dark:bg-[#1A1815]';
 
                     if (hasSubmitted) {
                       if (isCorrect) {
                         optionClass =
-                          'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-950 dark:text-emerald-200 font-medium';
+                          'border-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-950 dark:text-emerald-200 font-medium';
                       } else if (isSelected && !isCorrect) {
                         optionClass =
-                          'border-rose-600 bg-rose-50 dark:bg-rose-950/40 text-rose-950 dark:text-rose-200 font-medium';
+                          'border-rose-700 bg-rose-50 dark:bg-rose-950/40 text-rose-950 dark:text-rose-200 font-medium';
                       } else {
-                        optionClass = 'border-slate-200 dark:border-slate-800 opacity-45';
+                        optionClass = 'border-stone-200 dark:border-stone-800 opacity-45';
                       }
                     } else if (isSelected) {
                       optionClass =
-                        'border-indigo-600 dark:border-indigo-500 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-950 dark:text-indigo-200';
+                        'border-[#1D3B8B] dark:border-blue-500 bg-[#EFF3FA] dark:bg-blue-950/40 text-[#1D3B8B] dark:text-blue-200';
                     }
 
                     return (
@@ -347,10 +346,10 @@ export function QuizChallengeModal({ onClose }: QuizChallengeModalProps) {
                       >
                         <span>{opzione}</span>
                         {hasSubmitted && isCorrect && (
-                          <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 ml-2" />
+                          <CheckCircle2 className="w-5 h-5 text-emerald-700 dark:text-emerald-400 shrink-0 ml-2" />
                         )}
                         {hasSubmitted && isSelected && !isCorrect && (
-                          <XCircle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0 ml-2" />
+                          <XCircle className="w-5 h-5 text-rose-700 dark:text-rose-400 shrink-0 ml-2" />
                         )}
                       </button>
                     );
@@ -362,7 +361,7 @@ export function QuizChallengeModal({ onClose }: QuizChallengeModalProps) {
                     type="button"
                     onClick={handleConfirmAnswer}
                     disabled={selectedOption === null}
-                    className="w-full py-3 px-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-sm font-semibold disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                    className="w-full py-3 px-4 bg-[#1D3B8B] hover:bg-[#162D6B] dark:bg-blue-600 dark:hover:bg-blue-500 text-white rounded-xl text-sm font-semibold disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
                   >
                     Conferma risposta
                   </button>
@@ -387,7 +386,7 @@ export function QuizChallengeModal({ onClose }: QuizChallengeModalProps) {
                     <button
                       type="button"
                       onClick={handleNextQuestion}
-                      className="w-full py-3 px-4 bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 dark:hover:bg-indigo-700 text-white rounded-xl text-sm font-semibold transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
+                      className="w-full py-3 px-4 bg-stone-900 dark:bg-blue-600 hover:bg-stone-800 dark:hover:bg-blue-500 text-white rounded-xl text-sm font-semibold transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
                     >
                       <span>
                         {currentIdx + 1 >= questions.length

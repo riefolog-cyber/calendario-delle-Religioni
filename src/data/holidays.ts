@@ -39,37 +39,38 @@ export const RELIGION_EMOJIS: Record<Religion, string> = {
   Shintoismo: '⛩️',
 };
 
+// Deep jewel pigments — guaranteed WCAG AA (>= 4.5:1) contrast with crisp white text
 export const RELIGION_COLORS: Record<Religion, string> = {
-  Cristianesimo: 'bg-blue-600 text-white',
-  Ebraismo: 'bg-purple-600 text-white',
-  Islam: 'bg-emerald-600 text-white',
-  Induismo: 'bg-orange-600 text-white',
-  Buddhismo: 'bg-amber-500 text-slate-950 font-semibold',
-  Sikhismo: 'bg-yellow-500 text-slate-950 font-semibold',
-  Taoismo: 'bg-teal-600 text-white',
-  Shintoismo: 'bg-rose-600 text-white',
+  Cristianesimo: 'bg-[#1E40AF] text-white',
+  Ebraismo: 'bg-[#6D28D9] text-white',
+  Islam: 'bg-[#047857] text-white',
+  Induismo: 'bg-[#C2410C] text-white',
+  Buddhismo: 'bg-[#B45309] text-white',
+  Sikhismo: 'bg-[#854D0E] text-white',
+  Taoismo: 'bg-[#0F766E] text-white',
+  Shintoismo: 'bg-[#BE123C] text-white',
 };
 
 export const RELIGION_HEX_COLORS: Record<Religion, string> = {
-  Cristianesimo: '#2563eb',
-  Ebraismo: '#9333ea',
-  Islam: '#059669',
-  Induismo: '#ea580c',
-  Buddhismo: '#f59e0b',
-  Sikhismo: '#eab308',
-  Taoismo: '#0d9488',
-  Shintoismo: '#e11d48',
+  Cristianesimo: '#1E40AF',
+  Ebraismo: '#6D28D9',
+  Islam: '#047857',
+  Induismo: '#C2410C',
+  Buddhismo: '#B45309',
+  Sikhismo: '#854D0E',
+  Taoismo: '#0F766E',
+  Shintoismo: '#BE123C',
 };
 
 export const RELIGION_BORDER_COLORS: Record<Religion, string> = {
-  Cristianesimo: 'border-blue-500 dark:border-blue-400',
-  Ebraismo: 'border-purple-500 dark:border-purple-400',
-  Islam: 'border-emerald-500 dark:border-emerald-400',
-  Induismo: 'border-orange-500 dark:border-orange-400',
-  Buddhismo: 'border-amber-400 dark:border-amber-300',
-  Sikhismo: 'border-yellow-400 dark:border-yellow-300',
-  Taoismo: 'border-teal-500 dark:border-teal-400',
-  Shintoismo: 'border-rose-500 dark:border-rose-400',
+  Cristianesimo: 'border-[#1E40AF]/60 dark:border-blue-400/60',
+  Ebraismo: 'border-[#6D28D9]/60 dark:border-violet-400/60',
+  Islam: 'border-[#047857]/60 dark:border-emerald-400/60',
+  Induismo: 'border-[#C2410C]/60 dark:border-orange-400/60',
+  Buddhismo: 'border-[#B45309]/60 dark:border-amber-400/60',
+  Sikhismo: 'border-[#854D0E]/60 dark:border-yellow-400/60',
+  Taoismo: 'border-[#0F766E]/60 dark:border-teal-400/60',
+  Shintoismo: 'border-[#BE123C]/60 dark:border-rose-400/60',
 };
 
 export const HOLIDAYS_2026: Holiday[] = [
@@ -139,6 +140,7 @@ export interface UpcomingHolidayItem {
   holiday: Holiday;
   dateObj: Date;
   daysAway: number;
+  isNextCycle: boolean;
 }
 
 export function getUpcomingHolidays(
@@ -146,15 +148,30 @@ export function getUpcomingHolidays(
   holidays: Holiday[],
   limit = 4
 ): UpcomingHolidayItem[] {
+  if (holidays.length === 0) return [];
   const start = startOfDay(fromDate);
 
-  return holidays
-    .map((holiday) => {
-      const dateObj = parseISO(holiday.date);
-      const daysAway = differenceInCalendarDays(dateObj, start);
-      return { holiday, dateObj, daysAway };
-    })
-    .filter((item) => item.daysAway >= 0)
-    .sort((a, b) => a.daysAway - b.daysAway)
-    .slice(0, limit);
+  const inCurrentYear: UpcomingHolidayItem[] = [];
+  const inNextCycle: UpcomingHolidayItem[] = [];
+
+  for (const holiday of holidays) {
+    const dateObj = parseISO(holiday.date);
+    const diff = differenceInCalendarDays(dateObj, start);
+    if (diff >= 0) {
+      inCurrentYear.push({ holiday, dateObj, daysAway: diff, isNextCycle: false });
+    } else {
+      // Wrap around to next annual cycle (365-day calendar cycle)
+      inNextCycle.push({
+        holiday,
+        dateObj,
+        daysAway: 365 + diff,
+        isNextCycle: true,
+      });
+    }
+  }
+
+  inCurrentYear.sort((a, b) => a.daysAway - b.daysAway);
+  inNextCycle.sort((a, b) => a.daysAway - b.daysAway);
+
+  return [...inCurrentYear, ...inNextCycle].slice(0, limit);
 }
