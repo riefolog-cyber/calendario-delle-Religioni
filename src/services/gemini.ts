@@ -1,3 +1,5 @@
+import { getDailyCurriculumForDate } from '../data/dailyCurriculum';
+
 export interface QuizQuestion {
   domanda: string;
   opzioni: string[];
@@ -30,18 +32,77 @@ export interface InsightResult<T> {
   source: 'ai' | 'curated';
 }
 
-// Client-side bounded memory + sessionStorage cache for instant repeat access
+// Client-side bounded memory + sessionStorage cache + in-flight dedup
 const MAX_MEMORY_ENTRIES = 150;
 const memoryCache = new Map<string, unknown>();
+const inFlightRequests = new Map<string, Promise<unknown>>();
 
-function getFromCache<T>(key: string): T | null {
+function isValidQuizQuestion(value: unknown): value is QuizQuestion {
+  if (!value || typeof value !== 'object') return false;
+  const q = value as Record<string, unknown>;
+  return (
+    typeof q.domanda === 'string' &&
+    q.domanda.trim().length > 0 &&
+    Array.isArray(q.opzioni) &&
+    q.opzioni.length >= 2 &&
+    q.opzioni.every((o) => typeof o === 'string') &&
+    typeof q.rispostaCorretta === 'number' &&
+    Number.isInteger(q.rispostaCorretta) &&
+    q.rispostaCorretta >= 0 &&
+    q.rispostaCorretta < q.opzioni.length &&
+    typeof q.spiegazione === 'string'
+  );
+}
+
+function isValidHolidayInsightResult(value: unknown): value is InsightResult<HolidayInsight> {
+  if (!value || typeof value !== 'object') return false;
+  const r = value as Record<string, unknown>;
+  if (r.source !== 'ai' && r.source !== 'curated') return false;
+  if (!r.data || typeof r.data !== 'object') return false;
+  const d = r.data as Record<string, unknown>;
+  return (
+    typeof d.significato === 'string' &&
+    Array.isArray(d.pratiche) &&
+    d.pratiche.every((p) => typeof p === 'string') &&
+    typeof d.collegamento === 'string' &&
+    typeof d.domanda === 'string' &&
+    isValidQuizQuestion(d.quiz)
+  );
+}
+
+function isValidDailyReflectionResult(value: unknown): value is InsightResult<DailyReflection> {
+  if (!value || typeof value !== 'object') return false;
+  const r = value as Record<string, unknown>;
+  if (r.source !== 'ai' && r.source !== 'curated') return false;
+  if (!r.data || typeof r.data !== 'object') return false;
+  const d = r.data as Record<string, unknown>;
+  const cit = d.citazione as Record<string, unknown> | undefined;
+  return (
+    typeof d.tema === 'string' &&
+    typeof d.riflessione === 'string' &&
+    Boolean(cit) &&
+    typeof cit?.testo === 'string' &&
+    typeof cit?.autore === 'string' &&
+    typeof cit?.tradizione === 'string' &&
+    typeof d.domanda === 'string' &&
+    isValidQuizQuestion(d.quiz)
+  );
+}
+
+function getFromCache<T>(key: string, validator: (val: unknown) => val is T): T | null {
   if (memoryCache.has(key)) {
-    return memoryCache.get(key) as T;
+    const memVal = memoryCache.get(key);
+    if (validator(memVal)) return memVal;
+    memoryCache.delete(key);
   }
   try {
     const stored = sessionStorage.getItem(`edureligioni_v2_${key}`);
     if (stored) {
-      const parsed = JSON.parse(stored) as T;
+      const parsed: unknown = JSON.parse(stored);
+      if (!validator(parsed)) {
+        sessionStorage.removeItem(`edureligioni_v2_${key}`);
+        return null;
+      }
       if (memoryCache.size >= MAX_MEMORY_ENTRIES) {
         const oldestKey = memoryCache.keys().next().value;
         if (oldestKey) memoryCache.delete(oldestKey);
@@ -50,7 +111,7 @@ function getFromCache<T>(key: string): T | null {
       return parsed;
     }
   } catch {
-    // SessionStorage unavailable
+    // SessionStorage unavailable or corrupted JSON
   }
   return null;
 }
@@ -120,145 +181,93 @@ export async function getHolidayInsight(
   if (forceRefresh) {
     clearEntryCache(cacheKey);
   } else {
-    const cached = getFromCache<InsightResult<HolidayInsight>>(cacheKey);
+    const cached = getFromCache(cacheKey, isValidHolidayInsightResult);
     if (cached) {
       return cached;
     }
   }
 
-  try {
-    const data = await fetchFromServer<HolidayInsight>('/api/holiday-insight', {
-      holidayName,
-      religion,
-      forceRefresh,
-    });
-    const result: InsightResult<HolidayInsight> = { data, source: 'ai' };
-    saveToCache(cacheKey, result);
-    return result;
-  } catch (error) {
-    console.warn(`[EduReligioni] Attivazione scheda didattica integrata per "${holidayName}":`, error);
-    const fallback = getFallbackHolidayInsight(holidayName, religion);
-    return { data: fallback, source: 'curated' };
+  const flightKey = `${cacheKey}:${forceRefresh ? 'refresh' : 'std'}`;
+  const existingFlight = inFlightRequests.get(flightKey);
+  if (existingFlight) {
+    return existingFlight as Promise<InsightResult<HolidayInsight>>;
   }
+
+  const requestPromise = (async (): Promise<InsightResult<HolidayInsight>> => {
+    try {
+      const data = await fetchFromServer<HolidayInsight>('/api/holiday-insight', {
+        holidayName,
+        religion,
+        forceRefresh,
+      });
+      const result: InsightResult<HolidayInsight> = { data, source: 'ai' };
+      saveToCache(cacheKey, result);
+      return result;
+    } catch (error) {
+      console.warn(
+        `[EduReligioni] Attivazione scheda didattica integrata per "${holidayName}":`,
+        error
+      );
+      const fallback = getFallbackHolidayInsight(holidayName, religion);
+      return { data: fallback, source: 'curated' };
+    } finally {
+      inFlightRequests.delete(flightKey);
+    }
+  })();
+
+  inFlightRequests.set(flightKey, requestPromise);
+  return requestPromise;
 }
 
 // -------------------------------------------------------------
 // Spunto di Riflessione Quotidiano (via backend /api/daily-reflection)
 // -------------------------------------------------------------
 export async function getDailyReflection(
-  dateStr: string,
+  dateKey: string,
   forceRefresh = false
 ): Promise<InsightResult<DailyReflection>> {
-  const cacheKey = `reflection_${dateStr.toLowerCase().replace(/\s+/g, '_')}`;
+  const cacheKey = `reflection_${dateKey}`;
 
   if (forceRefresh) {
     clearEntryCache(cacheKey);
   } else {
-    const cached = getFromCache<InsightResult<DailyReflection>>(cacheKey);
+    const cached = getFromCache(cacheKey, isValidDailyReflectionResult);
     if (cached) {
       return cached;
     }
   }
 
-  const seed = getDailySeed(dateStr);
-  const randomTheme = THEMES[seed % THEMES.length];
-  const traditionIndex = Math.floor(seed / THEMES.length) % TRADITIONS.length;
-  const randomTradition = TRADITIONS[traditionIndex];
-
-  try {
-    const data = await fetchFromServer<DailyReflection>('/api/daily-reflection', {
-      dateStr,
-      theme: randomTheme,
-      tradition: randomTradition,
-      forceRefresh,
-    });
-    const result: InsightResult<DailyReflection> = { data, source: 'ai' };
-    saveToCache(cacheKey, result);
-    return result;
-  } catch (error) {
-    console.warn(`[EduReligioni] Attivazione spunto didattico integrato per "${dateStr}":`, error);
-    const fallback = getFallbackDailyReflection(dateStr, randomTheme, randomTradition, seed);
-    return { data: fallback, source: 'curated' };
+  const flightKey = `${cacheKey}:${forceRefresh ? 'refresh' : 'std'}`;
+  const existingFlight = inFlightRequests.get(flightKey);
+  if (existingFlight) {
+    return existingFlight as Promise<InsightResult<DailyReflection>>;
   }
-}
 
-// -------------------------------------------------------------
-// Temi e Tradizioni per il Calendario Didattico (~9 mesi scolastici)
-// -------------------------------------------------------------
-export const THEMES = [
-  'la pace interiore e globale',
-  'il perdono e la riconciliazione',
-  'il rispetto per la natura e la cura del creato',
-  'la luce come metafora di consapevolezza e verità',
-  "la compassione e l'empatia verso gli altri",
-  "il valore dell'attesa e della pazienza",
-  "la giustizia sociale e l'equità",
-  'la gratitudine e il riconoscimento',
-  "la speranza nei momenti d'ombra",
-  'il coraggio di affrontare le sfide',
-  'la fratellanza e la solidarietà umana',
-  "l'accettazione dell'impermanenza e del cambiamento",
-  'la curiosità e la ricerca della saggezza',
-  'il rispetto per gli anziani e la memoria storica',
-  'il valore della comunità e dello stare insieme',
-  "l'umiltà di fronte all'infinito o al divino",
-  'la gioia condivisa',
-  'il superamento dei propri pregiudizi',
-  "la forza e l'onestà della vulnerabilità",
-  'la dignità inalienabile di ogni essere umano',
-  "il ruolo del silenzio e dell'ascolto profondo",
-  'creatività e ispirazione interiore',
-  'il bilanciamento tra impegno e riposo',
-  'l’accettazione e il rispetto per se stessi',
-  'il valore della sincerità e della verità',
-  'il dono della libertà e le sue responsabilità',
-  'il superamento delle prove e la resilienza',
-  'la ricerca del proprio senso profondo e vocazione',
-  "il sacro valore dell'ospitalità verso lo straniero",
-  'il dialogo autentico e fecondo tra culture diverse',
-  "il mistero dell'invisibile e del trascendente",
-  "l'importanza del rito come collante sociale",
-  'la via della sobrietà e il rifiuto del superfluo',
-  'il rispetto incondizionato per ogni forma di vita',
-  "l'azione disinteressata e il servizio per gli altri",
-  "la via di mezzo e l'armonia interiore",
-  'il rinnovamento personale e la rinascita interiore',
-  'la consapevolezza del momento presente (qui e ora)',
-  'la bellezza artistica come porta verso il divino',
-  'la condivisione dei beni con chi ha meno',
-  "il distacco dall'egoismo e dall'attaccamento materiale",
-  'il valore dello studio e della formazione continua',
-  'la perseveranza davanti agli ostacoli',
-  'la cura per le parole e il peso del linguaggio',
-  "l'amore universale che supera i confini",
-  "l'essere luce e ispirazione nel quotidiano",
-  'il cammino della vita come pellegrinaggio interiore',
-  'la difesa dei diritti degli ultimi e degli indifesi',
-  "la ricerca dell'armonia cosmica e dell'equilibrio",
-  'la riparazione del mondo (Tikkun Olam)',
-  'la non-violenza attiva (Ahimsa) in pensieri e azioni',
-];
+  const { theme, tradition, seed } = getDailyCurriculumForDate(dateKey);
 
-export const TRADITIONS = [
-  'il Cristianesimo',
-  "l'Ebraismo",
-  "l'Islam",
-  "l'Induismo",
-  'il Buddhismo',
-  'il Taoismo',
-  'il Sikhismo',
-  'lo Shintoismo',
-  'le tradizioni Indigene e concetti sapienziali (es. Ubuntu)',
-  'le antiche filosofie stoiche e umanistiche',
-];
+  const requestPromise = (async (): Promise<InsightResult<DailyReflection>> => {
+    try {
+      const data = await fetchFromServer<DailyReflection>('/api/daily-reflection', {
+        dateKey,
+        forceRefresh,
+      });
+      const result: InsightResult<DailyReflection> = { data, source: 'ai' };
+      saveToCache(cacheKey, result);
+      return result;
+    } catch (error) {
+      console.warn(
+        `[EduReligioni] Attivazione spunto didattico integrato per "${dateKey}":`,
+        error
+      );
+      const fallback = getFallbackDailyReflection(dateKey, theme, tradition, seed);
+      return { data: fallback, source: 'curated' };
+    } finally {
+      inFlightRequests.delete(flightKey);
+    }
+  })();
 
-function getDailySeed(dateStr: string): number {
-  let hash = 0;
-  for (let i = 0; i < dateStr.length; i++) {
-    hash = (hash << 5) - hash + dateStr.charCodeAt(i);
-    hash |= 0;
-  }
-  return Math.abs(hash);
+  inFlightRequests.set(flightKey, requestPromise);
+  return requestPromise;
 }
 
 // -------------------------------------------------------------

@@ -3,9 +3,9 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>EduReligioni — Almanacco Interreligioso Didattico 2026</title>
-    <meta name="description" content="Dashboard didattica interattiva con calendario annuale delle festività religiose, atlante comparativo, spunti quotidiani e quiz per studenti e docenti." />
-    <meta property="og:title" content="EduReligioni — Almanacco Interreligioso Didattico 2026" />
+    <title>EduReligioni — Almanacco Interreligioso Didattico</title>
+    <meta name="description" content="Dashboard didattica interattiva con calendario pluriennale delle festività religiose (2026–2035), atlante comparativo, spunti quotidiani e quiz per studenti e docenti." />
+    <meta property="og:title" content="EduReligioni — Almanacco Interreligioso Didattico" />
     <meta property="og:description" content="Esplora le festività mondiali, spunti di riflessione interreligiosa quotidiani, atlante comparativo e quiz per la scuola secondaria." />
     <meta property="og:type" content="website" />
 
@@ -21,17 +21,17 @@
       (function () {
         try {
           var saved = localStorage.getItem('edureligioni_theme');
-          var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-          if (saved === 'dark' || (!saved && prefersDark)) {
-            document.documentElement.classList.add('dark');
-          } else {
-            document.documentElement.classList.remove('dark');
-          }
+          var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          var isDark = saved === 'dark' || ((!saved || saved === 'system') && prefersDark);
+          var root = document.documentElement;
+          root.classList.toggle('dark', isDark);
+          root.dataset.theme = isDark ? 'dark' : 'light';
+          root.style.colorScheme = isDark ? 'dark' : 'light';
         } catch (e) {}
       })();
     </script>
   </head>
-  <body class="bg-[#F9F7F2] dark:bg-[#11100E] text-stone-900 dark:text-stone-100 antialiased selection:bg-[#1D3B8B] selection:text-white transition-colors duration-200">
+  <body class="bg-canvas text-ink antialiased selection:bg-accent-solid selection:text-white transition-colors duration-200">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

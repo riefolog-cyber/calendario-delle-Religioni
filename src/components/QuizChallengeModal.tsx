@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { motion } from 'motion/react';
 import {
   X,
@@ -10,84 +10,71 @@ import {
   Sparkles,
   Play,
 } from 'lucide-react';
-import { RELIGIONS, RELIGION_EMOJIS, Religion } from '../data/holidays';
-import { getQuizSession, CuratedQuizItem } from '../data/quizBank';
+import { RELIGIONS, RELIGION_EMOJIS } from '../data/holidays';
+import {
+  getQuizSession,
+  getTopicQuestionCount,
+  CuratedQuizItem,
+  QuizTopicFilter,
+} from '../data/quizBank';
 import { useProgress } from '../context/ProgressContext';
+import { useModalBehavior } from '../lib/useModalBehavior';
 import { cn } from '../lib/utils';
 
 interface QuizChallengeModalProps {
   onClose: () => void;
 }
 
-type TopicFilter = Religion | 'Tutte' | 'Dialogo Interreligioso';
-
-function buildSession(filter: TopicFilter): CuratedQuizItem[] {
-  if (filter === 'Tutte') {
-    return getQuizSession('Tutte', 5);
-  }
-  if (filter === 'Dialogo Interreligioso') {
-    return getQuizSession('Tutte', 20).filter((q) => q.religion === 'Dialogo Interreligioso');
-  }
-  return getQuizSession(filter, 5);
+interface SessionAnswerRecord {
+  question: CuratedQuizItem;
+  selectedOption: number;
+  isCorrect: boolean;
 }
 
 export function QuizChallengeModal({ onClose }: QuizChallengeModalProps) {
-  const [topic, setTopic] = useState<TopicFilter>('Tutte');
-  const [questions, setQuestions] = useState<CuratedQuizItem[]>(() => buildSession('Tutte'));
+  const [topic, setTopic] = useState<QuizTopicFilter>('Tutte');
+  const [questions, setQuestions] = useState<CuratedQuizItem[]>(() => getQuizSession('Tutte', 5));
   const [currentIdx, setCurrentIdx] = useState(0);
   const [selectedOption, setSelectedOption] = useState<number | null>(null);
   const [hasSubmitted, setHasSubmitted] = useState(false);
   const [sessionScore, setSessionScore] = useState(0);
+  const [sessionHistory, setSessionHistory] = useState<SessionAnswerRecord[]>([]);
   const [isFinished, setIsFinished] = useState(false);
   const [started, setStarted] = useState(false);
 
   const { recordQuizAttempt } = useProgress();
+  useModalBehavior(onClose);
 
-  // Lock body scroll
-  useEffect(() => {
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = prevOverflow;
-    };
-  }, []);
-
-  // Escape to close
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
-
-  const startNewRound = (chosenTopic: TopicFilter) => {
-    const nextQuestions = buildSession(chosenTopic);
+  const startNewRound = (chosenTopic: QuizTopicFilter) => {
+    const nextQuestions = getQuizSession(chosenTopic, chosenTopic === 'Tutte' ? 5 : 10);
     setTopic(chosenTopic);
     setQuestions(nextQuestions);
     setCurrentIdx(0);
     setSelectedOption(null);
     setHasSubmitted(false);
     setSessionScore(0);
+    setSessionHistory([]);
     setIsFinished(false);
     setStarted(true);
   };
 
   const currentQuestion = questions[currentIdx];
 
-  const handleConfirmAnswer = () => {
+  const handleConfirmAnswer = useCallback(() => {
     if (selectedOption === null || !currentQuestion || hasSubmitted) return;
     const isCorrect = selectedOption === currentQuestion.rispostaCorretta;
     setHasSubmitted(true);
     if (isCorrect) {
       setSessionScore((prev) => prev + 1);
     }
+    setSessionHistory((prev) => [
+      ...prev,
+      { question: currentQuestion, selectedOption, isCorrect },
+    ]);
     recordQuizAttempt(`challenge:${currentQuestion.id}`, isCorrect);
-  };
+  }, [selectedOption, currentQuestion, hasSubmitted, recordQuizAttempt]);
 
-  const handleNextQuestion = () => {
+  const handleNextQuestion = useCallback(() => {
     if (currentIdx + 1 >= questions.length) {
       setIsFinished(true);
     } else {
@@ -95,7 +82,38 @@ export function QuizChallengeModal({ onClose }: QuizChallengeModalProps) {
       setSelectedOption(null);
       setHasSubmitted(false);
     }
-  };
+  }, [currentIdx, questions.length]);
+
+  // Classroom keyboard shortcuts during active quiz: 1-4 select option, Enter confirms/advances
+  useEffect(() => {
+    if (!started || isFinished || !currentQuestion) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      if (!hasSubmitted && e.key >= '1' && e.key <= String(currentQuestion.opzioni.length)) {
+        setSelectedOption(Number(e.key) - 1);
+      } else if (e.key === 'Enter') {
+        if (!hasSubmitted && selectedOption !== null) {
+          e.preventDefault();
+          handleConfirmAnswer();
+        } else if (hasSubmitted) {
+          e.preventDefault();
+          handleNextQuestion();
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [
+    started,
+    isFinished,
+    currentQuestion,
+    hasSubmitted,
+    selectedOption,
+    handleConfirmAnswer,
+    handleNextQuestion,
+  ]);
+
+  const activeTopicCount = getTopicQuestionCount(topic);
 
   const scorePercent =
     questions.length > 0 ? Math.round((sessionScore / questions.length) * 100) : 0;
@@ -113,7 +131,7 @@ export function QuizChallengeModal({ onClose }: QuizChallengeModalProps) {
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
         transition={{ duration: 0.18 }}
-        className="absolute inset-0 bg-stone-950/65 dark:bg-black/80 backdrop-blur-sm"
+        className="absolute inset-0 bg-[var(--overlay-bg)] backdrop-blur-sm"
         onClick={onClose}
       />
 
@@ -123,10 +141,10 @@ export function QuizChallengeModal({ onClose }: QuizChallengeModalProps) {
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.96, y: 12 }}
         transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-        className="relative w-full max-w-2xl bg-white dark:bg-[#1A1815] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh] border border-stone-200/90 dark:border-stone-800"
+        className="relative w-full max-w-2xl bg-surface rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh] border border-hairline"
       >
         {/* Header */}
-        <div className="shrink-0 p-6 sm:p-7 bg-stone-900 dark:bg-[#141210] text-white flex items-start justify-between gap-4 border-b border-stone-800">
+        <div className="shrink-0 p-6 sm:p-7 bg-[#161922] text-white flex items-start justify-between gap-4 border-b border-white/10">
           <div>
             <div className="text-xs font-medium tracking-wide text-amber-300 mb-1.5 flex items-center gap-2">
               <Trophy className="w-4 h-4 shrink-0" />
@@ -134,7 +152,7 @@ export function QuizChallengeModal({ onClose }: QuizChallengeModalProps) {
               {started && !isFinished && currentQuestion && (
                 <>
                   <span aria-hidden="true">·</span>
-                  <span className="tabular-nums text-stone-300">
+                  <span className="tabular-nums text-white/75">
                     Domanda {currentIdx + 1}/{questions.length}
                   </span>
                 </>
@@ -148,7 +166,7 @@ export function QuizChallengeModal({ onClose }: QuizChallengeModalProps) {
           <button
             type="button"
             onClick={onClose}
-            className="p-2.5 bg-white/15 hover:bg-white/25 rounded-full transition-colors text-white cursor-pointer shrink-0"
+            className="p-2 sm:p-2.5 bg-white/15 hover:bg-white/25 rounded-lg transition-colors text-white cursor-pointer shrink-0"
             title="Chiudi (Esc)"
             aria-label="Chiudi finestra"
           >
@@ -157,15 +175,15 @@ export function QuizChallengeModal({ onClose }: QuizChallengeModalProps) {
         </div>
 
         {/* Body */}
-        <div className="p-6 sm:p-8 overflow-y-auto flex-1 min-h-0 bg-[#F9F7F2] dark:bg-[#11100E] text-stone-900 dark:text-stone-100">
+        <div className="p-6 sm:p-8 overflow-y-auto flex-1 min-h-0 bg-canvas text-ink">
           {!started ? (
             /* Setup Screen */
             <div className="space-y-6">
               <div>
-                <h3 className="font-display text-lg font-bold text-stone-900 dark:text-stone-100 mb-1">
+                <h3 className="font-display text-lg font-bold text-ink mb-1">
                   Scegli l’ambito della sfida
                 </h3>
-                <p className="text-sm text-stone-600 dark:text-stone-400 leading-relaxed">
+                <p className="text-sm text-ink-secondary leading-relaxed">
                   Metti alla prova la classe su simboli, festività e valori condivisi tra le
                   tradizioni religiose.
                 </p>
@@ -176,34 +194,34 @@ export function QuizChallengeModal({ onClose }: QuizChallengeModalProps) {
                   type="button"
                   onClick={() => setTopic('Tutte')}
                   className={cn(
-                    'sm:col-span-2 p-3.5 rounded-xl border text-left transition-colors cursor-pointer flex items-center justify-between',
+                    'sm:col-span-2 p-3.5 rounded-lg border text-left transition-colors cursor-pointer flex items-center justify-between',
                     topic === 'Tutte'
-                      ? 'border-[#1D3B8B] dark:border-blue-500 bg-[#EFF3FA] dark:bg-blue-950/40 text-[#1D3B8B] dark:text-blue-100'
-                      : 'border-stone-200/90 dark:border-stone-800 bg-white dark:bg-[#1A1815] hover:border-[#1D3B8B] dark:hover:border-blue-500'
+                      ? 'border-accent bg-accent-soft text-accent'
+                      : 'border-hairline bg-surface hover:border-accent text-ink'
                   )}
                 >
                   <div>
                     <div className="font-semibold text-sm">Tutte le tradizioni (Misto)</div>
-                    <div className="text-xs text-stone-500 dark:text-stone-400 mt-0.5">
+                    <div className="text-xs text-ink-muted mt-0.5">
                       5 domande casuali estratte da tutto il percorso
                     </div>
                   </div>
-                  <Sparkles className="w-4 h-4 text-[#1D3B8B] dark:text-blue-400 shrink-0" />
+                  <Sparkles className="w-4 h-4 text-accent shrink-0" />
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setTopic('Dialogo Interreligioso')}
                   className={cn(
-                    'sm:col-span-2 p-3 rounded-xl border text-left transition-colors cursor-pointer flex items-center justify-between text-sm',
+                    'sm:col-span-2 p-3 rounded-lg border text-left transition-colors cursor-pointer flex items-center justify-between text-sm',
                     topic === 'Dialogo Interreligioso'
-                      ? 'border-[#1D3B8B] dark:border-blue-500 bg-[#EFF3FA] dark:bg-blue-950/40 font-semibold text-[#1D3B8B] dark:text-blue-100'
-                      : 'border-stone-200/90 dark:border-stone-800 bg-white dark:bg-[#1A1815] hover:border-[#1D3B8B] dark:hover:border-blue-500'
+                      ? 'border-accent bg-accent-soft font-semibold text-accent'
+                      : 'border-hairline bg-surface hover:border-accent text-ink'
                   )}
                 >
                   <span>🤝 Dialogo Interreligioso ed Etica Condivisa</span>
-                  <span className="text-xs text-stone-500 dark:text-stone-400 tabular-nums">
-                    2 domande
+                  <span className="text-xs text-ink-muted tabular-nums">
+                    {getTopicQuestionCount('Dialogo Interreligioso')} domande
                   </span>
                 </button>
 
@@ -213,18 +231,18 @@ export function QuizChallengeModal({ onClose }: QuizChallengeModalProps) {
                     type="button"
                     onClick={() => setTopic(rel)}
                     className={cn(
-                      'p-3 rounded-xl border text-left transition-colors cursor-pointer flex items-center justify-between text-sm',
+                      'p-3 rounded-lg border text-left transition-colors cursor-pointer flex items-center justify-between text-sm',
                       topic === rel
-                        ? 'border-[#1D3B8B] dark:border-blue-500 bg-[#EFF3FA] dark:bg-blue-950/40 font-semibold text-[#1D3B8B] dark:text-blue-100'
-                        : 'border-stone-200/90 dark:border-stone-800 bg-white dark:bg-[#1A1815] hover:border-[#1D3B8B] dark:hover:border-blue-500'
+                        ? 'border-accent bg-accent-soft font-semibold text-accent'
+                        : 'border-hairline bg-surface hover:border-accent text-ink'
                     )}
                   >
                     <span className="flex items-center gap-2">
                       <span>{RELIGION_EMOJIS[rel]}</span>
                       <span>{rel}</span>
                     </span>
-                    <span className="text-xs text-stone-500 dark:text-stone-400 tabular-nums">
-                      2 domande
+                    <span className="text-xs text-ink-muted tabular-nums">
+                      {getTopicQuestionCount(rel)} domande
                     </span>
                   </button>
                 ))}
@@ -233,59 +251,94 @@ export function QuizChallengeModal({ onClose }: QuizChallengeModalProps) {
               <button
                 type="button"
                 onClick={() => startNewRound(topic)}
-                className="w-full py-3.5 px-5 bg-[#1D3B8B] hover:bg-[#162D6B] dark:bg-blue-600 dark:hover:bg-blue-500 text-white rounded-xl text-sm font-semibold transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
+                className="w-full py-3.5 px-5 bg-accent-solid hover:bg-accent-solid-hover text-white rounded-lg text-sm font-semibold transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
               >
                 <Play className="w-4 h-4" />
-                <span>Inizia sfida ({topic === 'Tutte' ? '5 domande' : '2 domande'})</span>
+                <span>Inizia sfida ({activeTopicCount} domande)</span>
               </button>
             </div>
           ) : isFinished ? (
-            /* Results Screen */
-            <div className="bg-white dark:bg-[#1A1815] p-6 sm:p-8 rounded-2xl border border-stone-200/90 dark:border-stone-800 text-center space-y-5">
-              <div className="w-14 h-14 mx-auto rounded-2xl bg-[#EFF3FA] dark:bg-blue-950/60 text-[#1D3B8B] dark:text-blue-400 flex items-center justify-center">
-                <Trophy className="w-7 h-7" />
+            /* Results Screen + Answer Review for Classroom Discussion */
+            <div className="space-y-5">
+              <div className="bg-surface p-6 sm:p-8 rounded-xl border border-hairline text-center space-y-5">
+                <div className="w-14 h-14 mx-auto rounded-xl bg-accent-soft text-accent flex items-center justify-center">
+                  <Trophy className="w-7 h-7" />
+                </div>
+
+                <div>
+                  <p className="text-xs font-semibold text-accent mb-1">
+                    Sfida completata · {topic}
+                  </p>
+                  <h3 className="font-display text-3xl font-bold text-ink tabular-nums">
+                    {sessionScore} su {questions.length} ({scorePercent}%)
+                  </h3>
+                  <p className="text-sm text-ink-secondary mt-2 max-w-md mx-auto leading-relaxed">
+                    {scorePercent >= 80
+                      ? 'Ottima padronanza dei simboli, delle festività e del dialogo interculturale.'
+                      : scorePercent >= 50
+                        ? 'Buona base: esplorare le schede nel calendario aiuterà a consolidare i dettagli.'
+                        : 'Un punto di partenza ideale per approfondire le tradizioni direttamente dal calendario.'}
+                  </p>
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => startNewRound(topic)}
+                    className="flex-1 py-3 px-4 bg-accent-solid hover:bg-accent-solid-hover text-white rounded-lg text-sm font-semibold transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                    <span>Rigioca stesso ambito</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStarted(false)}
+                    className="flex-1 py-3 px-4 bg-surface-muted hover:bg-surface-hover text-ink rounded-lg text-sm font-semibold transition-colors cursor-pointer"
+                  >
+                    Cambia argomento
+                  </button>
+                </div>
               </div>
 
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-wider text-[#1D3B8B] dark:text-blue-400 mb-1">
-                  Sfida completata · {topic}
-                </p>
-                <h3 className="font-display text-3xl font-bold text-stone-900 dark:text-stone-100 tabular-nums">
-                  {sessionScore} su {questions.length} ({scorePercent}%)
-                </h3>
-                <p className="text-sm text-stone-600 dark:text-stone-400 mt-2 max-w-md mx-auto leading-relaxed">
-                  {scorePercent >= 80
-                    ? 'Ottima padronanza dei simboli, delle festività e del dialogo interculturale.'
-                    : scorePercent >= 50
-                      ? 'Buona base: esplorare le schede nel calendario aiuterà a consolidare i dettagli.'
-                      : 'Un punto di partenza ideale per approfondire le tradizioni direttamente dal calendario 2026.'}
-                </p>
-              </div>
-
-              <div className="flex flex-col sm:flex-row gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={() => startNewRound(topic)}
-                  className="flex-1 py-3 px-4 bg-[#1D3B8B] hover:bg-[#162D6B] dark:bg-blue-600 dark:hover:bg-blue-500 text-white rounded-xl text-sm font-semibold transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
-                >
-                  <RotateCcw className="w-4 h-4" />
-                  <span>Rigioca stesso ambito</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setStarted(false)}
-                  className="flex-1 py-3 px-4 bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-stone-800 dark:text-stone-200 rounded-xl text-sm font-semibold transition-colors cursor-pointer"
-                >
-                  Cambia argomento
-                </button>
-              </div>
+              {sessionHistory.length > 0 && (
+                <section className="bg-surface p-5 rounded-xl border border-hairline space-y-3">
+                  <h4 className="text-xs font-semibold text-ink-muted">
+                    Riepilogo risposte della sessione
+                  </h4>
+                  <div className="divide-y divide-hairline">
+                    {sessionHistory.map((item, idx) => (
+                      <div key={item.question.id} className="py-3 first:pt-1 last:pb-0 space-y-1">
+                        <div className="flex items-start justify-between gap-3">
+                          <p className="text-xs sm:text-sm font-semibold text-ink">
+                            <span className="text-ink-muted tabular-nums mr-1.5">
+                              0{idx + 1}.
+                            </span>
+                            {item.question.domanda}
+                          </p>
+                          {item.isCorrect ? (
+                            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                          ) : (
+                            <XCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                          )}
+                        </div>
+                        <p className="text-xs text-ink-secondary">
+                          Risposta corretta:{' '}
+                          <strong className="text-ink">
+                            {item.question.opzioni[item.question.rispostaCorretta]}
+                          </strong>
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
             </div>
           ) : currentQuestion ? (
             /* Active Question Screen */
             <div className="space-y-6">
               {/* Progress Bar */}
               <div>
-                <div className="flex items-center justify-between text-xs text-stone-600 dark:text-stone-400 mb-2 tabular-nums">
+                <div className="flex items-center justify-between text-xs text-ink-muted mb-2 tabular-nums">
                   <span>
                     {currentQuestion.religion !== 'Dialogo Interreligioso'
                       ? `${RELIGION_EMOJIS[currentQuestion.religion]} ${currentQuestion.religion}`
@@ -295,18 +348,18 @@ export function QuizChallengeModal({ onClose }: QuizChallengeModalProps) {
                     Punteggio: {sessionScore}/{questions.length}
                   </span>
                 </div>
-                <div className="h-2 w-full bg-stone-200 dark:bg-stone-800 rounded-full overflow-hidden">
+                <div className="h-1.5 w-full bg-surface-muted rounded-full overflow-hidden">
                   <div
-                    className="h-full bg-[#1D3B8B] dark:bg-blue-500 transition-all duration-300"
+                    className="h-full w-full bg-accent-solid origin-left transition-transform duration-300"
                     style={{
-                      width: `${((currentIdx + (hasSubmitted ? 1 : 0)) / questions.length) * 100}%`,
+                      transform: `scaleX(${(currentIdx + (hasSubmitted ? 1 : 0)) / questions.length})`,
                     }}
                   />
                 </div>
               </div>
 
-              <div className="bg-white dark:bg-[#1A1815] p-6 rounded-2xl border border-stone-200/90 dark:border-stone-800 space-y-5">
-                <h3 className="font-display text-lg sm:text-xl font-semibold text-stone-900 dark:text-stone-100 leading-snug">
+              <div className="bg-surface p-6 rounded-xl border border-hairline space-y-5">
+                <h3 className="font-display text-lg sm:text-xl font-semibold text-ink leading-snug">
                   {currentQuestion.domanda}
                 </h3>
 
@@ -316,21 +369,20 @@ export function QuizChallengeModal({ onClose }: QuizChallengeModalProps) {
                     const isCorrect = idx === currentQuestion.rispostaCorretta;
 
                     let optionClass =
-                      'border-stone-200 dark:border-stone-800 hover:border-[#1D3B8B] dark:hover:border-blue-500 hover:bg-[#EFF3FA]/60 dark:hover:bg-blue-950/30 text-stone-800 dark:text-stone-200 bg-white dark:bg-[#1A1815]';
+                      'border-hairline hover:border-accent hover:bg-accent-soft text-ink bg-surface';
 
                     if (hasSubmitted) {
                       if (isCorrect) {
                         optionClass =
-                          'border-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-950 dark:text-emerald-200 font-medium';
+                          'border-success-border bg-success-soft text-success-ink font-medium';
                       } else if (isSelected && !isCorrect) {
                         optionClass =
-                          'border-rose-700 bg-rose-50 dark:bg-rose-950/40 text-rose-950 dark:text-rose-200 font-medium';
+                          'border-danger-border bg-danger-soft text-danger-ink font-medium';
                       } else {
-                        optionClass = 'border-stone-200 dark:border-stone-800 opacity-45';
+                        optionClass = 'border-hairline opacity-45 text-ink-muted';
                       }
                     } else if (isSelected) {
-                      optionClass =
-                        'border-[#1D3B8B] dark:border-blue-500 bg-[#EFF3FA] dark:bg-blue-950/40 text-[#1D3B8B] dark:text-blue-200';
+                      optionClass = 'border-accent bg-accent-soft text-accent';
                     }
 
                     return (
@@ -340,16 +392,21 @@ export function QuizChallengeModal({ onClose }: QuizChallengeModalProps) {
                         onClick={() => !hasSubmitted && setSelectedOption(idx)}
                         disabled={hasSubmitted}
                         className={cn(
-                          'w-full text-left p-3.5 rounded-xl border transition-colors flex items-center justify-between text-sm font-medium cursor-pointer disabled:cursor-default',
+                          'w-full text-left p-3.5 rounded-lg border transition-colors flex items-center justify-between text-sm font-medium cursor-pointer disabled:cursor-default',
                           optionClass
                         )}
                       >
-                        <span>{opzione}</span>
+                        <span className="flex items-baseline gap-2.5">
+                          <span className="text-xs font-semibold text-ink-muted tabular-nums shrink-0">
+                            {idx + 1}.
+                          </span>
+                          <span>{opzione}</span>
+                        </span>
                         {hasSubmitted && isCorrect && (
-                          <CheckCircle2 className="w-5 h-5 text-emerald-700 dark:text-emerald-400 shrink-0 ml-2" />
+                          <CheckCircle2 className="w-5 h-5 text-success-ink shrink-0 ml-2" />
                         )}
                         {hasSubmitted && isSelected && !isCorrect && (
-                          <XCircle className="w-5 h-5 text-rose-700 dark:text-rose-400 shrink-0 ml-2" />
+                          <XCircle className="w-5 h-5 text-danger-ink shrink-0 ml-2" />
                         )}
                       </button>
                     );
@@ -361,7 +418,7 @@ export function QuizChallengeModal({ onClose }: QuizChallengeModalProps) {
                     type="button"
                     onClick={handleConfirmAnswer}
                     disabled={selectedOption === null}
-                    className="w-full py-3 px-4 bg-[#1D3B8B] hover:bg-[#162D6B] dark:bg-blue-600 dark:hover:bg-blue-500 text-white rounded-xl text-sm font-semibold disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                    className="w-full py-3 px-4 bg-accent-solid hover:bg-accent-solid-hover text-white rounded-lg text-sm font-semibold disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
                   >
                     Conferma risposta
                   </button>
@@ -369,10 +426,10 @@ export function QuizChallengeModal({ onClose }: QuizChallengeModalProps) {
                   <div className="space-y-4">
                     <div
                       className={cn(
-                        'p-4 rounded-xl text-sm border',
+                        'p-4 rounded-lg text-sm border',
                         selectedOption === currentQuestion.rispostaCorretta
-                          ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-950 dark:text-emerald-200 border-emerald-200 dark:border-emerald-800/60'
-                          : 'bg-amber-50 dark:bg-amber-950/40 text-amber-950 dark:text-amber-200 border-amber-200 dark:border-amber-800/60'
+                          ? 'bg-success-soft text-success-ink border-success-border'
+                          : 'bg-ochre-soft text-ink border-ochre-border'
                       )}
                     >
                       <p className="font-semibold mb-1">
@@ -386,7 +443,7 @@ export function QuizChallengeModal({ onClose }: QuizChallengeModalProps) {
                     <button
                       type="button"
                       onClick={handleNextQuestion}
-                      className="w-full py-3 px-4 bg-stone-900 dark:bg-blue-600 hover:bg-stone-800 dark:hover:bg-blue-500 text-white rounded-xl text-sm font-semibold transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
+                      className="w-full py-3 px-4 bg-accent-solid hover:bg-accent-solid-hover text-white rounded-lg text-sm font-semibold transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
                     >
                       <span>
                         {currentIdx + 1 >= questions.length

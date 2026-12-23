@@ -10,13 +10,16 @@ function escapeIcsText(value: string): string {
 }
 
 export function buildIcsCalendar(holidays: Holiday[], year: number): string {
-  const stamp = format(new Date(), "yyyyMMdd'T'HHmmss'Z'");
+  const stamp = new Date()
+    .toISOString()
+    .replace(/[-:]/g, '')
+    .replace(/\.\d{3}Z$/, 'Z');
   const sorted = [...holidays].sort((a, b) => a.date.localeCompare(b.date));
 
   const lines: string[] = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
-    'PRODID:-//EduReligioni//Almanacco Interreligioso 2026//IT',
+    'PRODID:-//EduReligioni//Almanacco Interreligioso//IT',
     'CALSCALE:GREGORIAN',
     'METHOD:PUBLISH',
     `X-WR-CALNAME:EduReligioni ${year}`,
@@ -60,5 +63,5 @@ export function downloadHolidaysIcs(holidays: Holiday[], year: number): void {
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

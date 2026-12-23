@@ -1,20 +1,24 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import { X, CalendarClock, CalendarPlus, Check, ArrowRight } from 'lucide-react';
 import { format } from 'date-fns';
 import { it } from 'date-fns/locale';
 import {
-  HOLIDAYS_2026,
   Holiday,
   RELIGION_EMOJIS,
   RELIGION_HEX_COLORS,
+  MIN_CALENDAR_YEAR,
+  getHolidaysForYear,
   getUpcomingHolidays,
+  getHolidaysForDateKey,
 } from '../data/holidays';
 import { useProgress } from '../context/ProgressContext';
 import { downloadHolidaysIcs } from '../lib/icsExport';
+import { useModalBehavior } from '../lib/useModalBehavior';
 import { cn } from '../lib/utils';
 
 interface UpcomingHolidaysModalProps {
+  year?: number;
   filteredHolidays: Holiday[];
   hasActiveFilter: boolean;
   onClose: () => void;
@@ -22,6 +26,7 @@ interface UpcomingHolidaysModalProps {
 }
 
 export function UpcomingHolidaysModal({
+  year = MIN_CALENDAR_YEAR,
   filteredHolidays,
   hasActiveFilter,
   onClose,
@@ -30,41 +35,23 @@ export function UpcomingHolidaysModal({
   const [scope, setScope] = useState<'filtered' | 'all'>(
     filteredHolidays.length > 0 ? 'filtered' : 'all'
   );
-  const { exploredDates, getNote } = useProgress();
+  const { exploredDates, notedDateKeys } = useProgress();
+  useModalBehavior(onClose);
 
-  useEffect(() => {
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = prevOverflow;
-    };
-  }, []);
+  const allYearHolidays = useMemo(() => getHolidaysForYear(year), [year]);
+  const sourceHolidays =
+    scope === 'filtered' && filteredHolidays.length > 0 ? filteredHolidays : allYearHolidays;
 
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
-
-  const sourceHolidays = scope === 'filtered' && filteredHolidays.length > 0 ? filteredHolidays : HOLIDAYS_2026;
+  const isCurrentRealYear = new Date().getFullYear() === year;
 
   const upcomingList = useMemo(() => {
     const now = new Date();
-    const refDate = new Date(2026, now.getMonth(), now.getDate());
+    const refDate =
+      now.getFullYear() === year
+        ? new Date(year, now.getMonth(), now.getDate())
+        : new Date(year, 0, 1);
     return getUpcomingHolidays(refDate, sourceHolidays, 12);
-  }, [sourceHolidays]);
-
-  const holidaysByDate = useMemo(() => {
-    const map = new Map<string, Holiday[]>();
-    HOLIDAYS_2026.forEach((h) => {
-      const existing = map.get(h.date);
-      if (existing) existing.push(h);
-      else map.set(h.date, [h]);
-    });
-    return map;
-  }, []);
+  }, [sourceHolidays, year]);
 
   return (
     <div
@@ -78,7 +65,7 @@ export function UpcomingHolidaysModal({
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
         transition={{ duration: 0.18 }}
-        className="absolute inset-0 bg-stone-950/65 dark:bg-black/80 backdrop-blur-sm"
+        className="absolute inset-0 bg-[var(--overlay-bg)] backdrop-blur-sm"
         onClick={onClose}
       />
 
@@ -87,28 +74,30 @@ export function UpcomingHolidaysModal({
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.96, y: 12 }}
         transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-        className="relative w-full max-w-2xl bg-white dark:bg-[#1A1815] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] border border-stone-200/90 dark:border-stone-800"
+        className="relative w-full max-w-2xl bg-surface rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] border border-hairline"
       >
         {/* Header */}
-        <div className="shrink-0 p-6 sm:p-7 bg-stone-900 dark:bg-[#141210] text-white flex items-start justify-between gap-4 border-b border-stone-800">
+        <div className="shrink-0 p-6 sm:p-7 bg-[#161922] text-white flex items-start justify-between gap-4 border-b border-white/10">
           <div>
             <div className="text-xs font-medium tracking-wide text-amber-300 mb-1.5 flex items-center gap-2">
               <CalendarClock className="w-4 h-4 shrink-0" />
-              <span>Pianificazione didattica</span>
+              <span>Pianificazione didattica {year}</span>
               <span aria-hidden="true">·</span>
-              <span className="tabular-nums text-stone-300">
-                Prossime {upcomingList.length} ricorrenze
+              <span className="tabular-nums text-white/75">
+                {isCurrentRealYear
+                  ? `Prossime ${upcomingList.length} ricorrenze`
+                  : `Prime ${upcomingList.length} ricorrenze dell’anno`}
               </span>
             </div>
             <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight">
-              Prossime festività
+              {isCurrentRealYear ? `Prossime festività ${year}` : `Agenda festività ${year}`}
             </h2>
           </div>
 
           <button
             type="button"
             onClick={onClose}
-            className="p-2.5 bg-white/15 hover:bg-white/25 rounded-full transition-colors text-white cursor-pointer shrink-0"
+            className="p-2 sm:p-2.5 bg-white/15 hover:bg-white/25 rounded-lg transition-colors text-white cursor-pointer shrink-0"
             title="Chiudi (Esc)"
             aria-label="Chiudi agenda prossime festività"
           >
@@ -117,10 +106,10 @@ export function UpcomingHolidaysModal({
         </div>
 
         {/* Toolbar */}
-        <div className="shrink-0 px-6 py-3 bg-stone-100/90 dark:bg-[#141210] border-b border-stone-200/90 dark:border-stone-800 flex flex-wrap items-center justify-between gap-3">
+        <div className="shrink-0 px-6 py-3 bg-surface-subtle border-b border-hairline flex flex-wrap items-center justify-between gap-3">
           {hasActiveFilter && filteredHolidays.length > 0 ? (
             <div
-              className="inline-flex items-center p-0.5 bg-stone-200/70 dark:bg-stone-900 rounded-lg gap-0.5"
+              className="inline-flex items-center p-0.5 bg-surface-muted rounded-lg gap-0.5 border border-hairline"
               role="group"
               aria-label="Ambito ricorrenze"
             >
@@ -130,8 +119,8 @@ export function UpcomingHolidaysModal({
                 className={cn(
                   'px-3 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
                   scope === 'filtered'
-                    ? 'bg-white dark:bg-stone-800 text-stone-900 dark:text-white shadow-xs font-semibold'
-                    : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200'
+                    ? 'bg-surface text-ink shadow-xs font-semibold'
+                    : 'text-ink-muted hover:text-ink'
                 )}
               >
                 Tradizioni filtrate
@@ -142,15 +131,15 @@ export function UpcomingHolidaysModal({
                 className={cn(
                   'px-3 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
                   scope === 'all'
-                    ? 'bg-white dark:bg-stone-800 text-stone-900 dark:text-white shadow-xs font-semibold'
-                    : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200'
+                    ? 'bg-surface text-ink shadow-xs font-semibold'
+                    : 'text-ink-muted hover:text-ink'
                 )}
               >
                 Tutte le 8 tradizioni
               </button>
             </div>
           ) : (
-            <span className="text-xs text-stone-500 dark:text-stone-400">
+            <span className="text-xs text-ink-muted">
               Tutte le 8 tradizioni in ordine cronologico
             </span>
           )}
@@ -160,11 +149,11 @@ export function UpcomingHolidaysModal({
             onClick={() =>
               downloadHolidaysIcs(
                 upcomingList.map((item) => item.holiday),
-                2026
+                year
               )
             }
             disabled={upcomingList.length === 0}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white dark:bg-stone-800 border border-stone-200 dark:border-stone-700 text-xs font-semibold text-stone-700 dark:text-stone-200 hover:border-[#1D3B8B] dark:hover:border-blue-400 hover:text-[#1D3B8B] dark:hover:text-blue-300 transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface border border-hairline text-xs font-semibold text-ink-secondary hover:border-accent hover:text-accent transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap"
           >
             <CalendarPlus className="w-3.5 h-3.5" />
             <span>Esporta .ics</span>
@@ -172,31 +161,33 @@ export function UpcomingHolidaysModal({
         </div>
 
         {/* Chronological Agenda Body */}
-        <div className="p-6 overflow-y-auto flex-1 min-h-0 bg-[#F9F7F2] dark:bg-[#11100E]">
-          <div className="bg-white dark:bg-[#1A1815] rounded-2xl border border-stone-200/90 dark:border-stone-800 divide-y divide-stone-100 dark:divide-stone-800/80">
+        <div className="p-6 overflow-y-auto flex-1 min-h-0 bg-canvas">
+          <div className="bg-surface rounded-xl border border-hairline divide-y divide-hairline overflow-hidden">
             {upcomingList.map(({ holiday, dateObj, daysAway, isNextCycle }) => {
-              const sameDayHolidays = holidaysByDate.get(holiday.date) || [holiday];
+              const sameDayHolidays = getHolidaysForDateKey(holiday.date);
               const isVisited = exploredDates.has(holiday.date);
-              const hasNote = getNote(holiday.date).trim().length > 0;
+              const hasNote = notedDateKeys.has(holiday.date);
 
               return (
                 <button
                   key={`${holiday.id}-${isNextCycle ? 'next' : 'curr'}`}
                   type="button"
                   onClick={() => onSelectHoliday(dateObj, sameDayHolidays)}
-                  className="w-full p-4 sm:px-5 hover:bg-stone-50 dark:hover:bg-stone-800/50 transition-colors flex items-center justify-between gap-4 text-left cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D3B8B] dark:focus-visible:ring-blue-400"
+                  className="w-full p-4 sm:px-5 hover:bg-surface-hover transition-colors flex items-center justify-between gap-4 text-left cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
                 >
                   <div className="flex items-start gap-3.5 min-w-0">
                     <div className="w-16 shrink-0 pt-0.5">
-                      <div className="text-xs font-bold text-stone-900 dark:text-stone-100 capitalize tabular-nums">
+                      <div className="text-xs font-bold text-ink capitalize tabular-nums">
                         {format(dateObj, 'd MMM', { locale: it })}
                       </div>
-                      <div className="text-[11px] font-semibold text-[#1D3B8B] dark:text-blue-400 tabular-nums mt-0.5">
-                        {daysAway === 0
-                          ? 'Oggi'
-                          : daysAway === 1
-                            ? 'Domani'
-                            : `Tra ${daysAway} gg`}
+                      <div className="text-[11px] font-semibold text-accent tabular-nums mt-0.5">
+                        {isCurrentRealYear
+                          ? daysAway === 0
+                            ? 'Oggi'
+                            : daysAway === 1
+                              ? 'Domani'
+                              : `Tra ${daysAway} gg`
+                          : format(dateObj, 'EEEE', { locale: it })}
                       </div>
                     </div>
 
@@ -207,10 +198,10 @@ export function UpcomingHolidaysModal({
                     />
 
                     <div className="min-w-0">
-                      <div className="font-display font-semibold text-base text-stone-900 dark:text-stone-100 group-hover:text-[#1D3B8B] dark:group-hover:text-blue-400 transition-colors truncate">
+                      <div className="font-display font-semibold text-base text-ink group-hover:text-accent transition-colors truncate">
                         {holiday.name}
                       </div>
-                      <div className="text-xs text-stone-500 dark:text-stone-400 mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                      <div className="text-xs text-ink-muted mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                         <span>
                           {RELIGION_EMOJIS[holiday.religion]} {holiday.religion}
                         </span>
@@ -223,7 +214,7 @@ export function UpcomingHolidaysModal({
                         {sameDayHolidays.length > 1 && (
                           <>
                             <span aria-hidden="true">·</span>
-                            <span className="text-[#1D3B8B] dark:text-blue-400 font-medium">
+                            <span className="text-accent font-medium">
                               Coincide con {sameDayHolidays.length - 1}{' '}
                               {sameDayHolidays.length - 1 === 1 ? 'altra festa' : 'altre feste'}
                             </span>
@@ -232,9 +223,7 @@ export function UpcomingHolidaysModal({
                         {hasNote && (
                           <>
                             <span aria-hidden="true">·</span>
-                            <span className="text-amber-700 dark:text-amber-400 font-medium">
-                              Appunti
-                            </span>
+                            <span className="text-ochre font-medium">Appunti</span>
                           </>
                         )}
                       </div>
@@ -243,12 +232,12 @@ export function UpcomingHolidaysModal({
 
                   <div className="flex items-center gap-3 shrink-0 text-xs">
                     {isVisited && (
-                      <span className="hidden sm:inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-medium">
+                      <span className="hidden sm:inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-medium">
                         <Check className="w-3.5 h-3.5" />
                         Esplorato
                       </span>
                     )}
-                    <span className="inline-flex items-center gap-1 font-semibold text-[#1D3B8B] dark:text-blue-400 whitespace-nowrap">
+                    <span className="inline-flex items-center gap-1 font-semibold text-accent whitespace-nowrap">
                       <span>Apri</span>
                       <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
                     </span>

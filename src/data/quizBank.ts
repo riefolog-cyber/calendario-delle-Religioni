@@ -27,6 +27,14 @@ export const QUIZ_BANK: CuratedQuizItem[] = [
     spiegazione: "San Francesco d'Assisi allestì a Greccio la prima rappresentazione della Natività per rendere tangibile l'umiltà del Natale.",
   },
   {
+    id: 'q21',
+    religion: 'Cristianesimo',
+    domanda: 'Quale tempo liturgico di quaranta giorni di preparazione spirituale precede la Pasqua cristiana?',
+    opzioni: ['Avvento', 'Quaresima', 'Tempo Ordinario', 'Epifania'],
+    rispostaCorretta: 1,
+    spiegazione: 'La Quaresima inizia il Mercoledì delle Ceneri ed è dedicata a preghiera, digiuno e carità in preparazione alla Pasqua.',
+  },
+  {
     id: 'q3',
     religion: 'Ebraismo',
     domanda: 'Quale testo viene letto durante la cena rituale del Seder di Pesach per narrare la liberazione dall’Egitto?',
@@ -106,6 +114,19 @@ export const QUIZ_BANK: CuratedQuizItem[] = [
     spiegazione: 'Holi celebra l’arrivo della primavera, l’amore divino e la riconciliazione, sospendendo simbolicamente le distinzioni sociali.',
   },
   {
+    id: 'q22',
+    religion: 'Induismo',
+    domanda: 'Che cosa indica il principio etico di "Ahimsa", centrale nella spiritualità indiana e ripreso anche da Gandhi?',
+    opzioni: [
+      'Il pellegrinaggio lungo il fiume Gange',
+      'La non-violenza attiva e il rispetto per ogni forma di vita',
+      'Il canto liturgico dei mantra mattutini',
+      'La rinuncia totale al lavoro manuale',
+    ],
+    rispostaCorretta: 1,
+    spiegazione: 'Ahimsa significa letteralmente "assenza di volontà di nuocere" e guida pensieri, parole e azioni verso tutte le creature.',
+  },
+  {
     id: 'q11',
     religion: 'Buddhismo',
     domanda: 'Quali tre momenti fondamentali della vita di Siddhartha Gautama sono ricordati insieme nel Vesak?',
@@ -132,6 +153,19 @@ export const QUIZ_BANK: CuratedQuizItem[] = [
     spiegazione: 'Ad Asalha Puja si ricorda la "messa in moto della Ruota del Dharma", il primo insegnamento del Buddha ai cinque asceti.',
   },
   {
+    id: 'q23',
+    religion: 'Buddhismo',
+    domanda: 'Quale valore esprime il termine "Karuna" nella tradizione buddhista?',
+    opzioni: [
+      'La compassione attiva verso la sofferenza di tutti gli esseri viventi',
+      'Il digiuno notturno nei monasteri',
+      'La disciplina del silenzio durante il solstizio',
+      'La trascrizione dei sutra antichi',
+    ],
+    rispostaCorretta: 0,
+    spiegazione: 'Insieme alla saggezza (Prajna), Karuna (compassione universale) è uno dei due pilastri della pratica buddhista.',
+  },
+  {
     id: 'q13',
     religion: 'Sikhismo',
     domanda: 'Quale importante pratica comunitaria nei Gurdwara sikh offre un pasto gratuito a chiunque, senza distinzione di religione o ceto?',
@@ -146,6 +180,19 @@ export const QUIZ_BANK: CuratedQuizItem[] = [
     opzioni: ['Vaisakhi', 'Bandi Chhor Divas', 'Gurpurab', 'Maghi'],
     rispostaCorretta: 0,
     spiegazione: 'Durante Vaisakhi (14 aprile) Guru Gobind Singh istituì la Khalsa, affermando l’identità e l’uguaglianza dei Sikh.',
+  },
+  {
+    id: 'q24',
+    religion: 'Sikhismo',
+    domanda: 'Come viene considerato e onorato il libro sacro "Guru Granth Sahib" nella comunità sikh?',
+    opzioni: [
+      'Come un testo storico riservato solo agli studiosi',
+      'Come il Guru eterno e guida spirituale vivente della comunità',
+      'Come una raccolta esclusivamente giuridica',
+      'Come un calendario astronomico agricolo',
+    ],
+    rispostaCorretta: 1,
+    spiegazione: 'Dal 1708 il Guru Granth Sahib è riconosciuto come Guru perpetuo e racchiude anche inni di mistici induisti e musulmani.',
   },
   {
     id: 'q15',
@@ -169,6 +216,14 @@ export const QUIZ_BANK: CuratedQuizItem[] = [
     spiegazione: 'Yin e Yang mostrano che gli opposti (luce/ombra, quiete/movimento) sono interdipendenti e si trasformano l’uno nell’altro.',
   },
   {
+    id: 'q25',
+    religion: 'Taoismo',
+    domanda: 'Quale ricorrenza primaverile della tradizione cinese e taoista è dedicata alla cura delle tombe e alla memoria grata degli antenati?',
+    opzioni: ['Qingming', 'Festa di Metà Autunno', 'Solstizio d’Inverno', 'Festa delle Lanterne'],
+    rispostaCorretta: 0,
+    spiegazione: 'Qingming ("Pura Luminosità") unisce il rispetto per gli antenati alla celebrazione del risveglio primaverile della natura.',
+  },
+  {
     id: 'q17',
     religion: 'Shintoismo',
     domanda: 'Che cosa segna architettonicamente il "Torii", il tradizionale portale rosso dei santuari shintoisti?',
@@ -188,6 +243,19 @@ export const QUIZ_BANK: CuratedQuizItem[] = [
     opzioni: ['Oshogatsu', 'Shichi-Go-San', 'Shunbun no Hi', 'Setsubun'],
     rispostaCorretta: 1,
     spiegazione: 'Shichi-Go-San significa letteralmente "Sette-Cinque-Tre" ed è dedicata alla gratitudine e alla benedizione per la crescita dei figli.',
+  },
+  {
+    id: 'q26',
+    religion: 'Shintoismo',
+    domanda: 'Che cosa indica il termine "Harae" prima di accedere alla preghiera in un santuario shintoista?',
+    opzioni: [
+      'La purificazione simbolica con acqua di mani e bocca per rinnovare l’animo',
+      'La lettura pubblica degli annali imperiali',
+      'Lo scambio di doni tra i villaggi',
+      'La meditazione notturna sul monte Fuji',
+    ],
+    rispostaCorretta: 0,
+    spiegazione: 'Il rito di purificazione (Harae / Misogi) esprime il desiderio di accostarsi al sacro e agli altri con cuore limpido e sincero.',
   },
   {
     id: 'q19',
@@ -215,10 +283,43 @@ export const QUIZ_BANK: CuratedQuizItem[] = [
     rispostaCorretta: 1,
     spiegazione: 'Tikkun Olam esprime la responsabilità condivisa di ogni persona nel "riparare il mondo" attraverso giustizia, solidarietà e cura del creato.',
   },
+  {
+    id: 'q27',
+    religion: 'Dialogo Interreligioso',
+    domanda: 'Quali tre tradizioni condividono il riferimento storico-spirituale alla figura del patriarca Abramo (Ibrahim)?',
+    opzioni: [
+      'Induismo, Buddhismo e Sikhismo',
+      'Ebraismo, Cristianesimo e Islam',
+      'Taoismo, Shintoismo e Buddhismo',
+      'Cristianesimo, Shintoismo e Induismo',
+    ],
+    rispostaCorretta: 1,
+    spiegazione: 'Ebraismo, Cristianesimo e Islam sono definite religioni abramitiche per la comune radice monoteistica legata ad Abramo.',
+  },
+  {
+    id: 'q28',
+    religion: 'Dialogo Interreligioso',
+    domanda: 'Quale simbolo universale accomuna festività lontane come Diwali, Hanukkah e il Natale?',
+    opzioni: [
+      'La luce che vince le tenebre come segno di speranza e conoscenza',
+      'Il pellegrinaggio verso l’oceano',
+      'L’uso esclusivo di strumenti a corda',
+      'La celebrazione nel mese di agosto',
+    ],
+    rispostaCorretta: 0,
+    spiegazione: 'Le lampade diyas di Diwali, la Hanukkiah di Hanukkah e le luci natalizie esprimono un linguaggio simbolico universale di speranza.',
+  },
 ];
 
+export type QuizTopicFilter = Religion | 'Tutte' | 'Dialogo Interreligioso';
+
+export function getTopicQuestionCount(filter: QuizTopicFilter): number {
+  if (filter === 'Tutte') return Math.min(5, QUIZ_BANK.length);
+  return QUIZ_BANK.filter((q) => q.religion === filter).length;
+}
+
 export function getQuizSession(
-  filter: Religion | 'Tutte',
+  filter: QuizTopicFilter,
   limit = 5
 ): CuratedQuizItem[] {
   const pool =

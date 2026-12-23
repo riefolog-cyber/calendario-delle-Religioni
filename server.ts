@@ -4,26 +4,26 @@ import path from 'node:path';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import Database from 'better-sqlite3';
 import { GoogleGenAI } from '@google/genai';
+import { RELIGIONS, isKnownHoliday } from './src/data/holidays.ts';
+import {
+  isValidIsoDate,
+  getDailyCurriculumForDate,
+  MIN_CALENDAR_YEAR,
+  MAX_CALENDAR_YEAR,
+} from './src/data/dailyCurriculum.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 const PRIMARY_MODEL = 'gemini-helium';
 const FALLBACK_MODEL = 'gemini-3.5-flash-lite';
 const MODEL_TIMEOUT_MS = 25000;
 const CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
-const MAX_CACHE_ROWS = 500;
+const MAX_CACHE_ROWS = 800;
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX_REQUESTS = 45;
+const REFRESH_LIMIT_WINDOW_MS = 5 * 60_000;
+const REFRESH_LIMIT_MAX_REQUESTS = 6;
 
-const ALLOWED_RELIGIONS = new Set([
-  'Cristianesimo',
-  'Ebraismo',
-  'Islam',
-  'Induismo',
-  'Buddhismo',
-  'Sikhismo',
-  'Taoismo',
-  'Shintoismo',
-]);
+const ALLOWED_RELIGIONS = new Set<string>(RELIGIONS);
 
 // -------------------------------------------------------------
 // Server-side SQLite + bounded memory cache + in-flight dedup
@@ -118,37 +118,113 @@ function setCachedPayload(key: string, data: unknown): void {
 }
 
 // -------------------------------------------------------------
-// Lightweight in-memory sliding-window rate limiter for /api/*
+// Sliding-window rate limiters + same-origin guard for /api/*
 // -------------------------------------------------------------
 const ipBuckets = new Map<string, number[]>();
+const refreshBuckets = new Map<string, number[]>();
+
+function checkSlidingWindow(
+  buckets: Map<string, number[]>,
+  ip: string,
+  windowMs: number,
+  maxRequests: number
+): number | null {
+  const now = Date.now();
+  const windowStart = now - windowMs;
+  const timestamps = (buckets.get(ip) || []).filter((t) => t > windowStart);
+
+  if (timestamps.length >= maxRequests) {
+    buckets.set(ip, timestamps);
+    return Math.max(1, Math.ceil((timestamps[0] + windowMs - now) / 1000));
+  }
+
+  timestamps.push(now);
+  buckets.set(ip, timestamps);
+
+  if (buckets.size > 1000) {
+    for (const [key, list] of buckets.entries()) {
+      if (list.length === 0 || list[list.length - 1] <= windowStart) {
+        buckets.delete(key);
+      }
+    }
+  }
+
+  return null;
+}
+
+function getClientIp(req: Request): string {
+  return req.ip || req.socket.remoteAddress || 'unknown';
+}
 
 function apiRateLimiter(req: Request, res: Response, next: NextFunction): void {
-  const now = Date.now();
-  const ip = req.ip || req.socket.remoteAddress || 'unknown';
-  const windowStart = now - RATE_LIMIT_WINDOW_MS;
-
-  const timestamps = (ipBuckets.get(ip) || []).filter((t) => t > windowStart);
-  if (timestamps.length >= RATE_LIMIT_MAX_REQUESTS) {
-    const retryAfterSec = Math.max(
-      1,
-      Math.ceil((timestamps[0] + RATE_LIMIT_WINDOW_MS - now) / 1000)
-    );
-    res.setHeader('Retry-After', String(retryAfterSec));
+  const ip = getClientIp(req);
+  const retryAfter = checkSlidingWindow(
+    ipBuckets,
+    ip,
+    RATE_LIMIT_WINDOW_MS,
+    RATE_LIMIT_MAX_REQUESTS
+  );
+  if (retryAfter !== null) {
+    res.setHeader('Retry-After', String(retryAfter));
     res.status(429).json({
       error: 'Troppe richieste ravvicinate. Attendi qualche secondo prima di riprovare.',
     });
     return;
   }
 
-  timestamps.push(now);
-  ipBuckets.set(ip, timestamps);
-
-  if (ipBuckets.size > 1000) {
-    for (const [key, list] of ipBuckets.entries()) {
-      if (list.length === 0 || list[list.length - 1] <= windowStart) {
-        ipBuckets.delete(key);
-      }
+  if (req.body && typeof req.body === 'object' && req.body.forceRefresh === true) {
+    const refreshRetryAfter = checkSlidingWindow(
+      refreshBuckets,
+      ip,
+      REFRESH_LIMIT_WINDOW_MS,
+      REFRESH_LIMIT_MAX_REQUESTS
+    );
+    if (refreshRetryAfter !== null) {
+      res.setHeader('Retry-After', String(refreshRetryAfter));
+      res.status(429).json({
+        error: 'Troppi aggiornamenti forzati in poco tempo. Riprova tra qualche minuto.',
+      });
+      return;
     }
+  }
+
+  next();
+}
+
+function verifySameOriginPost(req: Request, res: Response, next: NextFunction): void {
+  if (req.method !== 'POST') {
+    next();
+    return;
+  }
+
+  if (!req.is('application/json')) {
+    res.status(415).json({ error: 'Content-Type deve essere application/json.' });
+    return;
+  }
+
+  const origin = req.headers.origin;
+  if (origin) {
+    try {
+      const originHost = new URL(origin).host.toLowerCase();
+      const rawHost = (req.headers['x-forwarded-host'] || req.headers.host || '')
+        .toString()
+        .split(',')[0]
+        .trim()
+        .toLowerCase();
+      if (rawHost && originHost !== rawHost) {
+        res.status(403).json({ error: 'Origine della richiesta non consentita.' });
+        return;
+      }
+    } catch {
+      res.status(403).json({ error: 'Origine della richiesta non valida.' });
+      return;
+    }
+  }
+
+  const fetchSite = req.headers['sec-fetch-site'];
+  if (fetchSite === 'cross-site') {
+    res.status(403).json({ error: 'Richiesta cross-site non consentita.' });
+    return;
   }
 
   next();
@@ -469,8 +545,16 @@ async function startServer() {
 
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-DNS-Prefetch-Control', 'off');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+    if (process.env.NODE_ENV === 'production') {
+      res.setHeader(
+        'Content-Security-Policy',
+        "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+      );
+    }
     next();
   });
 
@@ -479,13 +563,20 @@ async function startServer() {
     next();
   });
 
-  app.use(express.json({ limit: '32kb' }));
+  app.use(express.json({ limit: '16kb' }));
 
-  // Graceful malformed JSON error handler
+  // Graceful malformed JSON & oversized payload error handler
   app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
-    if (err && typeof err === 'object' && 'type' in err && (err as { type?: string }).type === 'entity.parse.failed') {
-      res.status(400).json({ error: 'Formato della richiesta JSON non valido.' });
-      return;
+    if (err && typeof err === 'object' && 'type' in err) {
+      const errType = (err as { type?: string }).type;
+      if (errType === 'entity.parse.failed') {
+        res.status(400).json({ error: 'Formato della richiesta JSON non valido.' });
+        return;
+      }
+      if (errType === 'entity.too.large') {
+        res.status(413).json({ error: 'Dimensione della richiesta superiore al limite consentito.' });
+        return;
+      }
     }
     next(err);
   });
@@ -494,80 +585,92 @@ async function startServer() {
     res.json({ status: 'ok' });
   });
 
-  app.post('/api/holiday-insight', apiRateLimiter, async (req: Request, res: Response) => {
-    const holidayName = sanitizeInput(req.body?.holidayName, 120);
-    const religion = sanitizeInput(req.body?.religion, 80);
-    const forceRefresh = req.body?.forceRefresh === true;
+  app.post(
+    '/api/holiday-insight',
+    verifySameOriginPost,
+    apiRateLimiter,
+    async (req: Request, res: Response) => {
+      const holidayName = sanitizeInput(req.body?.holidayName, 120);
+      const religion = sanitizeInput(req.body?.religion, 80);
+      const forceRefresh = req.body?.forceRefresh === true;
 
-    if (!holidayName || !religion) {
-      res.status(400).json({ error: 'Parametri holidayName e religion obbligatori.' });
-      return;
-    }
+      if (!holidayName || !religion) {
+        res.status(400).json({ error: 'Parametri holidayName e religion obbligatori.' });
+        return;
+      }
 
-    if (!ALLOWED_RELIGIONS.has(religion)) {
-      res.status(400).json({ error: 'Tradizione religiosa non riconosciuta.' });
-      return;
-    }
+      if (!ALLOWED_RELIGIONS.has(religion) || !isKnownHoliday(holidayName, religion)) {
+        res.status(400).json({ error: 'Festività o tradizione religiosa non presente nel calendario.' });
+        return;
+      }
 
-    const cacheKey = `holiday:${holidayName.toLowerCase()}:${religion.toLowerCase()}`;
+      const cacheKey = `holiday:${holidayName.toLowerCase()}:${religion.toLowerCase()}`;
 
-    const prompt = `Prepara una scheda didattica approfondita per la festività "${holidayName}" (${religion}).
+      const prompt = `Prepara una scheda didattica approfondita per la festività "${holidayName}" (${religion}).
 Sviluppa contesto storico, significato teologico o spirituale, simboli e pratiche rituali, collegamenti interdisciplinari con arte/letteratura/filosofia/storia, una domanda aperta per il dibattito in classe e un breve quiz a risposta multipla (4 opzioni, indice rispostaCorretta da 0 a 3).`;
 
-    try {
-      const result = await getOrGenerate(
-        cacheKey,
-        forceRefresh,
-        isValidHolidayInsight,
-        () => generateStructuredJson(prompt, HOLIDAY_INSIGHT_SCHEMA)
-      );
-      res.json(result);
-    } catch (err: unknown) {
-      console.error('[EduReligioni] /api/holiday-insight error:', err);
-      const { status, message } = normalizeServerError(
-        err,
-        'Errore nella generazione della scheda didattica.'
-      );
-      res.status(status).json({ error: message });
+      try {
+        const result = await getOrGenerate(
+          cacheKey,
+          forceRefresh,
+          isValidHolidayInsight,
+          () => generateStructuredJson(prompt, HOLIDAY_INSIGHT_SCHEMA)
+        );
+        res.json(result);
+      } catch (err: unknown) {
+        console.error('[EduReligioni] /api/holiday-insight error:', err);
+        const { status, message } = normalizeServerError(
+          err,
+          'Errore nella generazione della scheda didattica.'
+        );
+        res.status(status).json({ error: message });
+      }
     }
-  });
+  );
 
-  app.post('/api/daily-reflection', apiRateLimiter, async (req: Request, res: Response) => {
-    const dateStr = sanitizeInput(req.body?.dateStr, 60);
-    const theme = sanitizeInput(req.body?.theme, 120);
-    const tradition = sanitizeInput(req.body?.tradition, 120);
-    const forceRefresh = req.body?.forceRefresh === true;
+  app.post(
+    '/api/daily-reflection',
+    verifySameOriginPost,
+    apiRateLimiter,
+    async (req: Request, res: Response) => {
+      const dateKey = sanitizeInput(req.body?.dateKey, 10);
+      const forceRefresh = req.body?.forceRefresh === true;
 
-    if (!dateStr || !theme || !tradition) {
-      res.status(400).json({ error: 'Parametri dateStr, theme e tradition obbligatori.' });
-      return;
-    }
+      if (!isValidIsoDate(dateKey)) {
+        res.status(400).json({
+          error: `Parametro dateKey non valido (formato atteso YYYY-MM-DD, anni ${MIN_CALENDAR_YEAR}–${MAX_CALENDAR_YEAR}).`,
+        });
+        return;
+      }
 
-    const cacheKey = `daily:${dateStr.toLowerCase()}:${theme.toLowerCase()}`;
+      // Compute deterministic curriculum theme & tradition on the server to prevent prompt injection
+      const { dateLabel, theme, tradition } = getDailyCurriculumForDate(dateKey);
+      const cacheKey = `daily:v2:${dateKey}`;
 
-    const prompt = `La data selezionata è ${dateStr}. Prepara uno "Spunto di Riflessione Quotidiana" interreligioso per la classe:
+      const prompt = `La data selezionata è ${dateLabel}. Prepara uno "Spunto di Riflessione Quotidiana" interreligioso per la classe:
 1. Tema centrale: "${theme}".
 2. Prospettiva principale: "${tradition}".
 3. Metti in dialogo il tema con una seconda tradizione religiosa o filosofica evidenziando punti di incontro.
 Includi una citazione autentica (autore e tradizione), una domanda aperta per la classe e un quiz a risposta multipla (4 opzioni, indice rispostaCorretta da 0 a 3).`;
 
-    try {
-      const result = await getOrGenerate(
-        cacheKey,
-        forceRefresh,
-        isValidDailyReflection,
-        () => generateStructuredJson(prompt, DAILY_REFLECTION_SCHEMA)
-      );
-      res.json(result);
-    } catch (err: unknown) {
-      console.error('[EduReligioni] /api/daily-reflection error:', err);
-      const { status, message } = normalizeServerError(
-        err,
-        'Errore nella generazione della riflessione quotidiana.'
-      );
-      res.status(status).json({ error: message });
+      try {
+        const result = await getOrGenerate(
+          cacheKey,
+          forceRefresh,
+          isValidDailyReflection,
+          () => generateStructuredJson(prompt, DAILY_REFLECTION_SCHEMA)
+        );
+        res.json(result);
+      } catch (err: unknown) {
+        console.error('[EduReligioni] /api/daily-reflection error:', err);
+        const { status, message } = normalizeServerError(
+          err,
+          'Errore nella generazione della riflessione quotidiana.'
+        );
+        res.status(status).json({ error: message });
+      }
     }
-  });
+  );
 
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
@@ -578,11 +681,23 @@ Includi una citazione autentica (autore e tradizione), una domanda aperta per la
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir, { maxAge: '7d' }));
+    app.use(
+      '/assets',
+      express.static(path.join(distDir, 'assets'), { maxAge: '1y', immutable: true })
+    );
+    app.use(express.static(distDir, { maxAge: 0 }));
     app.get('*', (_req: Request, res: Response) => {
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
+
+  // Final catch-all error handler (never expose internal stack traces)
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    console.error('[EduReligioni] Unhandled server error:', err);
+    if (res.headersSent) return;
+    res.status(500).json({ error: 'Errore interno del server.' });
+  });
 
   const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`[EduReligioni] Server active on http://0.0.0.0:${PORT}`);

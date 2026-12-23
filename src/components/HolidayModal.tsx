@@ -23,8 +23,17 @@ import {
   Minimize2,
   NotebookPen,
   Link2,
+  Compass,
+  ArrowRight,
 } from 'lucide-react';
-import { Holiday, RELIGION_COLORS, RELIGION_EMOJIS } from '../data/holidays';
+import {
+  Holiday,
+  Religion,
+  RELIGION_COLORS,
+  RELIGION_EMOJIS,
+  MIN_CALENDAR_YEAR,
+  MAX_CALENDAR_YEAR,
+} from '../data/holidays';
 import {
   getHolidayInsight,
   HolidayInsight,
@@ -33,6 +42,8 @@ import {
 } from '../services/gemini';
 import { getThemeImage } from '../assets/reflectionImages';
 import { useProgress } from '../context/ProgressContext';
+import { copyTextToClipboard } from '../lib/clipboard';
+import { useModalBehavior } from '../lib/useModalBehavior';
 import { cn } from '../lib/utils';
 import { format } from 'date-fns';
 import { it } from 'date-fns/locale';
@@ -42,9 +53,16 @@ interface HolidayModalProps {
   holidays: Holiday[];
   onClose: () => void;
   onNavigateDay: (offset: number) => void;
+  onOpenAtlas?: (religion: Religion) => void;
 }
 
-export function HolidayModal({ date, holidays, onClose, onNavigateDay }: HolidayModalProps) {
+export function HolidayModal({
+  date,
+  holidays,
+  onClose,
+  onNavigateDay,
+  onOpenAtlas,
+}: HolidayModalProps) {
   const [activeIndex, setActiveIndex] = useState(0);
   const [insight, setInsight] = useState<HolidayInsight | null>(null);
   const [dailyReflection, setDailyReflection] = useState<DailyReflection | null>(null);
@@ -67,11 +85,13 @@ export function HolidayModal({ date, holidays, onClose, onNavigateDay }: Holiday
   const [showResult, setShowResult] = useState(false);
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  const copyTimerRef = useRef<number | null>(null);
   const { markExplored, recordQuizAttempt, getNote, saveNote } = useProgress();
+  useModalBehavior(onClose, false);
 
   const dateKey = format(date, 'yyyy-MM-dd');
-  const canGoPrev = dateKey > '2026-01-01';
-  const canGoNext = dateKey < '2026-12-31';
+  const canGoPrev = dateKey > `${MIN_CALENDAR_YEAR}-01-01`;
+  const canGoNext = dateKey < `${MAX_CALENDAR_YEAR}-12-31`;
 
   const isDailyReflection = holidays.length === 0;
   const safeIndex = activeIndex < holidays.length ? activeIndex : 0;
@@ -83,23 +103,29 @@ export function HolidayModal({ date, holidays, onClose, onNavigateDay }: Holiday
   const forceRefresh = refreshState !== null && refreshState.key === currentRequestKey;
   const refreshNonce = forceRefresh ? refreshState.nonce : 0;
 
-  // Reset active tab and scroll position when date changes
+  // Clean up feedback timer on unmount
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Reset active tab, refresh state, and scroll position when date changes
   useEffect(() => {
     setActiveIndex(0);
+    setRefreshState(null);
     setImgError(false);
     setReadingProgress(0);
     setNotesOpen(getNote(dateKey).trim().length > 0);
     scrollRef.current?.scrollTo({ top: 0 });
   }, [dateKey, getNote]);
 
-  // Lock body scroll while modal is open
+  // Reset image fallback state if theme updates after manual refresh
   useEffect(() => {
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = prevOverflow;
-    };
-  }, []);
+    setImgError(false);
+  }, [dailyReflection?.tema]);
 
   // Single unified effect for initial load and manual refresh/retry
   useEffect(() => {
@@ -116,8 +142,7 @@ export function HolidayModal({ date, holidays, onClose, onNavigateDay }: Holiday
     const run = async () => {
       try {
         if (isDailyReflection) {
-          const dateStr = format(date, 'd MMMM yyyy', { locale: it });
-          const res = await getDailyReflection(dateStr, forceRefresh);
+          const res = await getDailyReflection(dateKey, forceRefresh);
           if (!cancelled) {
             setDailyReflection(res.data);
             setContentSource(res.source);
@@ -210,25 +235,16 @@ export function HolidayModal({ date, holidays, onClose, onNavigateDay }: Holiday
   };
 
   const writeClipboard = async (text: string, feedbackMessage: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopyFeedback(feedbackMessage);
-      setTimeout(() => setCopyFeedback(null), 2500);
-    } catch {
-      const textarea = document.createElement('textarea');
-      textarea.value = text;
-      textarea.style.position = 'fixed';
-      textarea.style.opacity = '0';
-      document.body.appendChild(textarea);
-      textarea.select();
-      try {
-        document.execCommand('copy');
-        setCopyFeedback(feedbackMessage);
-        setTimeout(() => setCopyFeedback(null), 2500);
-      } finally {
-        document.body.removeChild(textarea);
-      }
+    const copied = await copyTextToClipboard(text);
+    if (!copied) return;
+    setCopyFeedback(feedbackMessage);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
     }
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopyFeedback(null);
+      copyTimerRef.current = null;
+    }, 2500);
   };
 
   const handleCopySummary = async () => {
@@ -266,7 +282,7 @@ export function HolidayModal({ date, holidays, onClose, onNavigateDay }: Holiday
   };
 
   const headerColorClass = isDailyReflection
-    ? 'bg-stone-900 dark:bg-[#141210] text-white'
+    ? 'bg-[#161922] text-white'
     : RELIGION_COLORS[activeHoliday!.religion];
 
   const headerTitle = isDailyReflection ? 'Spunto Quotidiano' : activeHoliday!.name;
@@ -278,8 +294,8 @@ export function HolidayModal({ date, holidays, onClose, onNavigateDay }: Holiday
     isDailyReflection && dailyReflection ? getThemeImage(dailyReflection.tema) : null;
 
   const bodyTextClass = largeText
-    ? 'text-base sm:text-lg leading-relaxed dark:tracking-[0.01em]'
-    : 'text-sm sm:text-[15px] leading-relaxed max-w-prose dark:tracking-[0.01em]';
+    ? 'text-base sm:text-lg leading-relaxed'
+    : 'text-sm sm:text-[15px] leading-relaxed max-w-prose';
   const promptTextClass = largeText
     ? 'text-lg sm:text-xl leading-relaxed'
     : 'text-base sm:text-lg leading-relaxed';
@@ -297,7 +313,7 @@ export function HolidayModal({ date, holidays, onClose, onNavigateDay }: Holiday
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
         transition={{ duration: 0.18 }}
-        className="absolute inset-0 bg-stone-950/65 dark:bg-black/80 backdrop-blur-sm print-hide"
+        className="absolute inset-0 bg-[var(--overlay-bg)] backdrop-blur-sm print-hide"
         onClick={onClose}
       />
 
@@ -308,14 +324,14 @@ export function HolidayModal({ date, holidays, onClose, onNavigateDay }: Holiday
         exit={{ opacity: 0, scale: 0.96, y: 12 }}
         transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
         className={cn(
-          'relative w-full bg-white dark:bg-[#1A1815] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh] border border-stone-200/90 dark:border-stone-800 print-modal-card transition-[max-width] duration-200',
+          'relative w-full bg-surface rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh] border border-hairline print-modal-card transition-[max-width] duration-200',
           largeText ? 'max-w-4xl' : 'max-w-2xl'
         )}
       >
         {/* Header */}
         <div
           className={cn(
-            'shrink-0 p-6 sm:p-7 flex items-start justify-between gap-4 relative transition-colors duration-200 print-modal-header',
+            'shrink-0 p-5 sm:p-7 flex items-start justify-between gap-4 relative transition-colors duration-200 print-modal-header',
             headerColorClass
           )}
         >
@@ -343,7 +359,7 @@ export function HolidayModal({ date, holidays, onClose, onNavigateDay }: Holiday
               onClick={() => setLargeText((prev) => !prev)}
               aria-pressed={largeText}
               className={cn(
-                'p-2.5 rounded-full transition-colors text-white cursor-pointer',
+                'p-2 sm:p-2.5 rounded-lg transition-colors text-white cursor-pointer',
                 largeText ? 'bg-white/30' : 'bg-white/15 hover:bg-white/25'
               )}
               title={largeText ? 'Riduci dimensione testo' : 'Testo grande per LIM / proiezione'}
@@ -355,7 +371,7 @@ export function HolidayModal({ date, holidays, onClose, onNavigateDay }: Holiday
             <button
               type="button"
               onClick={handlePrint}
-              className="p-2.5 bg-white/15 hover:bg-white/25 rounded-full transition-colors text-white cursor-pointer"
+              className="p-2 sm:p-2.5 bg-white/15 hover:bg-white/25 rounded-lg transition-colors text-white cursor-pointer"
               title="Stampa scheda didattica"
               aria-label="Stampa scheda didattica"
             >
@@ -365,7 +381,7 @@ export function HolidayModal({ date, holidays, onClose, onNavigateDay }: Holiday
             <button
               type="button"
               onClick={handleCopyDirectLink}
-              className="p-2.5 bg-white/15 hover:bg-white/25 rounded-full transition-colors text-white cursor-pointer"
+              className="p-2 sm:p-2.5 bg-white/15 hover:bg-white/25 rounded-lg transition-colors text-white cursor-pointer"
               title="Copia link diretto a questa data"
               aria-label="Copia link diretto a questa data"
             >
@@ -375,7 +391,7 @@ export function HolidayModal({ date, holidays, onClose, onNavigateDay }: Holiday
             <button
               type="button"
               onClick={handleCopySummary}
-              className="p-2.5 bg-white/15 hover:bg-white/25 rounded-full transition-colors text-white cursor-pointer"
+              className="p-2 sm:p-2.5 bg-white/15 hover:bg-white/25 rounded-lg transition-colors text-white cursor-pointer"
               title="Copia spunto per la classe"
               aria-label="Copia spunto per la classe"
             >
@@ -389,7 +405,7 @@ export function HolidayModal({ date, holidays, onClose, onNavigateDay }: Holiday
             <button
               type="button"
               onClick={onClose}
-              className="p-2.5 bg-white/15 hover:bg-white/25 rounded-full transition-colors text-white cursor-pointer"
+              className="p-2 sm:p-2.5 bg-white/15 hover:bg-white/25 rounded-lg transition-colors text-white cursor-pointer"
               title="Chiudi (Esc)"
               aria-label="Chiudi finestra"
             >
@@ -404,7 +420,7 @@ export function HolidayModal({ date, holidays, onClose, onNavigateDay }: Holiday
               initial={{ opacity: 0, y: -6 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0 }}
-              className="absolute bottom-2 right-6 px-3 py-1 bg-stone-950/90 text-white text-xs font-medium rounded-lg shadow-lg print-hide"
+              className="absolute bottom-2 right-6 px-3 py-1 bg-black/85 text-white text-xs font-medium rounded-lg shadow-lg print-hide"
             >
               {copyFeedback}
             </motion.div>
@@ -412,12 +428,12 @@ export function HolidayModal({ date, holidays, onClose, onNavigateDay }: Holiday
         </div>
 
         {/* Sub-bar: Day Navigation & Source status */}
-        <div className="shrink-0 px-6 py-2.5 bg-stone-100/90 dark:bg-[#141210] border-b border-stone-200/90 dark:border-stone-800 flex items-center justify-between text-xs print-hide gap-2">
+        <div className="shrink-0 px-6 py-2.5 bg-surface-subtle border-b border-hairline flex items-center justify-between text-xs print-hide gap-2">
           <button
             type="button"
             onClick={() => onNavigateDay(-1)}
             disabled={loading || !canGoPrev}
-            className="inline-flex items-center gap-1 text-stone-600 dark:text-stone-300 hover:text-[#1D3B8B] dark:hover:text-blue-400 font-medium transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
+            className="inline-flex items-center gap-1 text-ink-secondary hover:text-accent font-medium transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
             title="Giorno precedente (Freccia sinistra)"
           >
             <ChevronLeft className="w-4 h-4" />
@@ -428,7 +444,7 @@ export function HolidayModal({ date, holidays, onClose, onNavigateDay }: Holiday
             <button
               type="button"
               onClick={triggerRefresh}
-              className="inline-flex items-center gap-1.5 text-stone-500 dark:text-stone-400 hover:text-[#1D3B8B] dark:hover:text-blue-400 transition-colors cursor-pointer truncate"
+              className="inline-flex items-center gap-1.5 text-ink-muted hover:text-accent transition-colors cursor-pointer truncate"
               title="Scheda integrata offline — clicca per richiedere una nuova elaborazione"
             >
               <RefreshCw className="w-3.5 h-3.5 shrink-0" />
@@ -440,7 +456,7 @@ export function HolidayModal({ date, holidays, onClose, onNavigateDay }: Holiday
             type="button"
             onClick={() => onNavigateDay(1)}
             disabled={loading || !canGoNext}
-            className="inline-flex items-center gap-1 text-stone-600 dark:text-stone-300 hover:text-[#1D3B8B] dark:hover:text-blue-400 font-medium transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
+            className="inline-flex items-center gap-1 text-ink-secondary hover:text-accent font-medium transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
             title="Giorno successivo (Freccia destra)"
           >
             <span>Giorno successivo</span>
@@ -450,17 +466,17 @@ export function HolidayModal({ date, holidays, onClose, onNavigateDay }: Holiday
 
         {/* Multiple holidays tabs navigation */}
         {!isDailyReflection && holidays.length > 1 && (
-          <div className="shrink-0 bg-stone-100/80 dark:bg-[#141210] px-6 pt-3 flex flex-wrap gap-2 border-b border-stone-200/90 dark:border-stone-800 print-hide">
+          <div className="shrink-0 bg-surface-subtle px-6 pt-3 flex flex-wrap gap-2 border-b border-hairline print-hide">
             {holidays.map((h, idx) => (
               <button
                 key={h.id}
                 type="button"
                 onClick={() => handleTabChange(idx)}
                 className={cn(
-                  'px-4 py-2 rounded-t-xl text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-colors flex items-center gap-2 cursor-pointer',
+                  'px-4 py-2 rounded-t-lg text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-colors flex items-center gap-2 cursor-pointer',
                   safeIndex === idx
-                    ? 'bg-[#F9F7F2] dark:bg-[#11100E] text-stone-900 dark:text-stone-100 border-t border-x border-stone-200/90 dark:border-stone-800'
-                    : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200'
+                    ? 'bg-canvas text-ink border-t border-x border-hairline'
+                    : 'text-ink-muted hover:text-ink'
                 )}
               >
                 <span>{RELIGION_EMOJIS[h.religion]}</span>
@@ -473,11 +489,11 @@ export function HolidayModal({ date, holidays, onClose, onNavigateDay }: Holiday
 
         {/* Reading Depth Progress Hairline */}
         <div
-          className="h-[2px] w-full bg-stone-200/70 dark:bg-stone-800/80 overflow-hidden shrink-0 print-hide"
+          className="h-[2px] w-full bg-surface-muted overflow-hidden shrink-0 print-hide"
           aria-hidden="true"
         >
           <div
-            className="h-full w-full bg-[#1D3B8B] dark:bg-blue-400 origin-left transition-transform duration-100"
+            className="h-full w-full bg-accent-solid origin-left transition-transform duration-100"
             style={{ transform: `scaleX(${readingProgress})` }}
           />
         </div>
@@ -486,22 +502,22 @@ export function HolidayModal({ date, holidays, onClose, onNavigateDay }: Holiday
         <div
           ref={scrollRef}
           onScroll={handleScrollProgress}
-          className="p-6 sm:p-8 overflow-y-auto flex-1 min-h-0 bg-[#F9F7F2] dark:bg-[#11100E] text-stone-900 dark:text-stone-100 print-modal-scroll"
+          className="p-6 sm:p-8 overflow-y-auto flex-1 min-h-0 bg-canvas text-ink print-modal-scroll"
         >
           {loading && (
-            <div className="flex flex-col items-center justify-center py-16 text-stone-500 dark:text-stone-400">
-              <Loader2 className="w-8 h-8 animate-spin mb-4 text-[#1D3B8B] dark:text-blue-400" />
-              <p className="font-medium text-sm text-stone-700 dark:text-stone-300">
+            <div className="flex flex-col items-center justify-center py-16 text-ink-muted">
+              <Loader2 className="w-8 h-8 animate-spin mb-4 text-accent" />
+              <p className="font-medium text-sm text-ink-secondary">
                 Preparazione scheda didattica...
               </p>
-              <p className="text-xs text-stone-500 dark:text-stone-500 mt-1">
+              <p className="text-xs text-ink-muted mt-1">
                 Approfondimenti storici e verifica interattiva
               </p>
             </div>
           )}
 
           {error && (
-            <div className="p-4 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 rounded-xl border border-rose-200 dark:border-rose-900/60 text-sm flex items-center justify-between gap-4">
+            <div className="p-4 bg-danger-soft text-danger-ink rounded-xl border border-danger-border text-sm flex items-center justify-between gap-4">
               <span>{error}</span>
               <button
                 type="button"
@@ -515,10 +531,10 @@ export function HolidayModal({ date, holidays, onClose, onNavigateDay }: Holiday
 
           {/* Daily Reflection View */}
           {isDailyReflection && dailyReflection && !loading && (
-            <div className="space-y-8">
+            <div className="space-y-7">
               {/* Verified Local Thematic Artwork with Resilient Fallback */}
               {themeImage && (
-                <div className="w-full h-48 sm:h-60 rounded-2xl overflow-hidden relative border border-stone-200/90 dark:border-stone-800 bg-gradient-to-br from-stone-800 via-stone-900 to-stone-950">
+                <div className="w-full h-48 sm:h-60 rounded-xl overflow-hidden relative border border-hairline bg-[#141720]">
                   {!imgError ? (
                     <img
                       src={themeImage.src}
@@ -546,7 +562,7 @@ export function HolidayModal({ date, holidays, onClose, onNavigateDay }: Holiday
               {/* Reflection Text */}
               <section
                 className={cn(
-                  'bg-white dark:bg-[#1A1815] p-6 rounded-2xl border border-stone-200/90 dark:border-stone-800 text-stone-700 dark:text-stone-300 space-y-4',
+                  'bg-surface p-6 rounded-xl border border-hairline text-ink-secondary space-y-4',
                   bodyTextClass
                 )}
               >
@@ -558,7 +574,7 @@ export function HolidayModal({ date, holidays, onClose, onNavigateDay }: Holiday
                       key={idx}
                       className={
                         idx === 0
-                          ? 'first-letter:font-display first-letter:text-4xl first-letter:font-bold first-letter:float-left first-letter:mr-2.5 first-letter:mt-0.5 first-letter:leading-[0.9] first-letter:text-[#1D3B8B] dark:first-letter:text-blue-400'
+                          ? 'first-letter:font-display first-letter:text-4xl first-letter:font-bold first-letter:float-left first-letter:mr-2.5 first-letter:mt-0.5 first-letter:leading-[0.9] first-letter:text-accent'
                           : undefined
                       }
                     >
@@ -568,19 +584,19 @@ export function HolidayModal({ date, holidays, onClose, onNavigateDay }: Holiday
               </section>
 
               {/* Museum Editorial Pull Quote */}
-              <section className="py-7 px-2 sm:px-4 border-y border-stone-200 dark:border-stone-800">
+              <section className="py-7 px-2 sm:px-4 border-y border-hairline">
                 <blockquote className="space-y-4">
                   <p
                     className={cn(
-                      'font-display font-normal text-stone-900 dark:text-stone-100 italic leading-relaxed',
+                      'font-display font-normal text-ink italic leading-relaxed',
                       largeText ? 'text-2xl sm:text-3xl' : 'text-xl sm:text-2xl'
                     )}
                   >
                     «{dailyReflection.citazione.testo}»
                   </p>
-                  <footer className="text-xs sm:text-sm text-stone-600 dark:text-stone-400 flex flex-wrap items-center gap-2">
+                  <footer className="text-xs sm:text-sm text-ink-muted flex flex-wrap items-center gap-2">
                     <span aria-hidden="true">—</span>
-                    <strong className="text-stone-900 dark:text-stone-100 font-semibold">
+                    <strong className="text-ink font-semibold">
                       {dailyReflection.citazione.autore}
                     </strong>
                     <span aria-hidden="true">·</span>
@@ -590,17 +606,12 @@ export function HolidayModal({ date, holidays, onClose, onNavigateDay }: Holiday
               </section>
 
               {/* Classroom Reflection Prompt */}
-              <section className="bg-[#EFF3FA] dark:bg-blue-950/30 p-6 rounded-2xl border border-blue-200/80 dark:border-blue-900/50">
-                <div className="flex items-center gap-2 text-[#1D3B8B] dark:text-blue-300 font-semibold text-sm mb-2">
+              <section className="bg-accent-soft p-6 rounded-xl border border-accent-border">
+                <div className="flex items-center gap-2 text-accent font-semibold text-sm mb-2">
                   <MessageCircleQuestion className="w-4 h-4" />
                   <h3>Spunto di discussione per la classe</h3>
                 </div>
-                <p
-                  className={cn(
-                    'text-stone-900 dark:text-stone-100 font-display font-medium',
-                    promptTextClass
-                  )}
-                >
+                <p className={cn('text-ink font-display font-medium', promptTextClass)}>
                   «{dailyReflection.domanda}»
                 </p>
               </section>
@@ -634,17 +645,26 @@ export function HolidayModal({ date, holidays, onClose, onNavigateDay }: Holiday
           {!isDailyReflection && insight && !loading && (
             <div className="space-y-6">
               {/* Historical and Spiritual Significance */}
-              <section className="bg-white dark:bg-[#1A1815] p-6 rounded-2xl border border-stone-200/90 dark:border-stone-800">
-                <div className="flex items-center gap-2 text-[#1D3B8B] dark:text-blue-400 font-semibold mb-3.5">
-                  <BookOpen className="w-4 h-4" />
-                  <h3 className="text-base font-display">Significato storico e spirituale</h3>
-                </div>
-                <div
-                  className={cn(
-                    'text-stone-700 dark:text-stone-300 space-y-3.5',
-                    bodyTextClass
+              <section className="bg-surface p-6 rounded-xl border border-hairline">
+                <div className="flex items-center justify-between gap-3 mb-3.5">
+                  <div className="flex items-center gap-2 text-accent font-semibold">
+                    <BookOpen className="w-4 h-4" />
+                    <h3 className="text-base font-display">Significato storico e spirituale</h3>
+                  </div>
+
+                  {onOpenAtlas && activeHoliday && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenAtlas(activeHoliday.religion)}
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-accent hover:underline underline-offset-4 cursor-pointer whitespace-nowrap print-hide"
+                    >
+                      <Compass className="w-3.5 h-3.5" />
+                      <span>Scheda {activeHoliday.religion}</span>
+                      <ArrowRight className="w-3 h-3" />
+                    </button>
                   )}
-                >
+                </div>
+                <div className={cn('text-ink-secondary space-y-3.5', bodyTextClass)}>
                   {insight.significato
                     .split('\n')
                     .filter((p) => p.trim() !== '')
@@ -653,7 +673,7 @@ export function HolidayModal({ date, holidays, onClose, onNavigateDay }: Holiday
                         key={idx}
                         className={
                           idx === 0
-                            ? 'first-letter:font-display first-letter:text-4xl first-letter:font-bold first-letter:float-left first-letter:mr-2.5 first-letter:mt-0.5 first-letter:leading-[0.9] first-letter:text-[#1D3B8B] dark:first-letter:text-blue-400'
+                            ? 'first-letter:font-display first-letter:text-4xl first-letter:font-bold first-letter:float-left first-letter:mr-2.5 first-letter:mt-0.5 first-letter:leading-[0.9] first-letter:text-accent'
                             : undefined
                         }
                       >
@@ -664,8 +684,8 @@ export function HolidayModal({ date, holidays, onClose, onNavigateDay }: Holiday
               </section>
 
               {/* Practices and Traditions */}
-              <section className="bg-white dark:bg-[#1A1815] p-6 rounded-2xl border border-stone-200/90 dark:border-stone-800">
-                <div className="flex items-center gap-2 text-emerald-800 dark:text-emerald-400 font-semibold mb-3.5">
+              <section className="bg-surface p-6 rounded-xl border border-hairline">
+                <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-400 font-semibold mb-3.5">
                   <Sparkles className="w-4 h-4" />
                   <h3 className="text-base font-display">Pratiche e tradizioni</h3>
                 </div>
@@ -673,10 +693,7 @@ export function HolidayModal({ date, holidays, onClose, onNavigateDay }: Holiday
                   {insight.pratiche.map((pratica, idx) => (
                     <li
                       key={idx}
-                      className={cn(
-                        'flex items-start gap-3 text-stone-700 dark:text-stone-300',
-                        bodyTextClass
-                      )}
+                      className={cn('flex items-start gap-3 text-ink-secondary', bodyTextClass)}
                     >
                       <span className="text-emerald-700 dark:text-emerald-400 font-bold text-xs mt-1.5 tabular-nums shrink-0">
                         0{idx + 1}.
@@ -688,17 +705,12 @@ export function HolidayModal({ date, holidays, onClose, onNavigateDay }: Holiday
               </section>
 
               {/* Interdisciplinary Connections */}
-              <section className="bg-amber-50/70 dark:bg-amber-950/20 p-6 rounded-2xl border border-amber-200/80 dark:border-amber-900/40">
-                <div className="flex items-center gap-2 text-amber-800 dark:text-amber-400 font-semibold mb-3">
+              <section className="bg-ochre-soft p-6 rounded-xl border border-ochre-border">
+                <div className="flex items-center gap-2 text-ochre font-semibold mb-3">
                   <LinkIcon className="w-4 h-4" />
                   <h3 className="text-base font-display">Collegamento interdisciplinare</h3>
                 </div>
-                <div
-                  className={cn(
-                    'text-stone-800 dark:text-stone-200 space-y-3',
-                    bodyTextClass
-                  )}
-                >
+                <div className={cn('text-ink space-y-3', bodyTextClass)}>
                   {insight.collegamento
                     .split('\n')
                     .filter((p) => p.trim() !== '')
@@ -709,17 +721,12 @@ export function HolidayModal({ date, holidays, onClose, onNavigateDay }: Holiday
               </section>
 
               {/* Reflection Question */}
-              <section className="bg-[#EFF3FA] dark:bg-blue-950/30 p-6 rounded-2xl border border-blue-200/80 dark:border-blue-900/50">
-                <div className="flex items-center gap-2 text-[#1D3B8B] dark:text-blue-300 font-semibold text-sm mb-2">
+              <section className="bg-accent-soft p-6 rounded-xl border border-accent-border">
+                <div className="flex items-center gap-2 text-accent font-semibold text-sm mb-2">
                   <MessageCircleQuestion className="w-4 h-4" />
                   <h3>Spunto di riflessione per la classe</h3>
                 </div>
-                <p
-                  className={cn(
-                    'text-stone-900 dark:text-stone-100 font-display font-medium',
-                    promptTextClass
-                  )}
-                >
+                <p className={cn('text-ink font-display font-medium', promptTextClass)}>
                   «{insight.domanda}»
                 </p>
               </section>
@@ -774,7 +781,7 @@ function TeacherNotesSection({
   return (
     <section
       className={cn(
-        'bg-white dark:bg-[#1A1815] p-5 rounded-2xl border border-stone-200/90 dark:border-stone-800',
+        'bg-surface p-5 rounded-xl border border-hairline',
         !hasContent && 'print-hide'
       )}
     >
@@ -782,21 +789,15 @@ function TeacherNotesSection({
         <button
           type="button"
           onClick={onToggle}
-          className="inline-flex items-center gap-2 text-sm font-semibold text-stone-800 dark:text-stone-200 hover:text-[#1D3B8B] dark:hover:text-blue-400 transition-colors cursor-pointer print-hide"
+          className="inline-flex items-center gap-2 text-sm font-semibold text-ink hover:text-accent transition-colors cursor-pointer print-hide"
         >
-          <NotebookPen className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+          <NotebookPen className="w-4 h-4 text-ochre" />
           <span>Appunti per la lezione</span>
-          {hasContent && (
-            <span className="text-xs font-medium text-amber-700 dark:text-amber-400">
-              · Salvato
-            </span>
-          )}
+          {hasContent && <span className="text-xs font-medium text-ochre">· Salvato</span>}
         </button>
 
         {isOpen && (
-          <span className="text-[11px] text-stone-500 dark:text-stone-400 print-hide">
-            Salvataggio automatico
-          </span>
+          <span className="text-[11px] text-ink-muted print-hide">Salvataggio automatico</span>
         )}
       </div>
 
@@ -819,7 +820,7 @@ function TeacherNotesSection({
             onChange={(e) => onChange(e.target.value)}
             rows={3}
             placeholder="Annota collegamenti con il programma, classe assegnata o domande extra per la discussione..."
-            className="w-full p-3 rounded-xl bg-[#F9F7F2] dark:bg-[#11100E] border border-stone-200 dark:border-stone-800 text-sm text-stone-800 dark:text-stone-200 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-[#1D3B8B] dark:focus:ring-blue-500 resize-y"
+            className="w-full p-3 rounded-lg bg-canvas border border-hairline text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:ring-2 focus:ring-accent resize-y"
           />
         </div>
       )}
@@ -856,22 +857,15 @@ function QuizSection({
   const isUserCorrect = selectedOption === quiz.rispostaCorretta;
 
   return (
-    <section className="bg-white dark:bg-[#1A1815] p-6 rounded-2xl border border-stone-200/90 dark:border-stone-800 print-hide">
+    <section className="bg-surface p-6 rounded-xl border border-hairline print-hide">
       <div className="mb-5 flex items-start justify-between gap-3">
         <div className="flex items-start gap-2.5">
-          <div className="p-2 rounded-xl bg-[#EFF3FA] dark:bg-blue-950/60 text-[#1D3B8B] dark:text-blue-400 shrink-0 mt-0.5">
+          <div className="p-2 rounded-lg bg-accent-soft text-accent shrink-0 mt-0.5">
             <HelpCircle className="w-4 h-4" />
           </div>
           <div>
-            <h3 className="text-base font-display font-bold text-stone-900 dark:text-stone-100">
-              {title}
-            </h3>
-            <p
-              className={cn(
-                'text-stone-700 dark:text-stone-300 mt-1',
-                largeText ? 'text-base sm:text-lg' : 'text-sm'
-              )}
-            >
+            <h3 className="text-base font-display font-bold text-ink">{title}</h3>
+            <p className={cn('text-ink-secondary mt-1', largeText ? 'text-base sm:text-lg' : 'text-sm')}>
               {quiz.domanda}
             </p>
           </div>
@@ -881,7 +875,7 @@ function QuizSection({
           <button
             type="button"
             onClick={onRetry}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-200 hover:bg-stone-200 dark:hover:bg-stone-700 transition-colors cursor-pointer shrink-0"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-surface-muted text-ink hover:bg-surface-hover transition-colors cursor-pointer shrink-0"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             <span>Riprova</span>
@@ -895,21 +889,20 @@ function QuizSection({
           const isCorrect = idx === quiz.rispostaCorretta;
 
           let optionClass =
-            'border-stone-200 dark:border-stone-800 hover:border-[#1D3B8B] dark:hover:border-blue-500 hover:bg-[#EFF3FA]/60 dark:hover:bg-blue-950/30 text-stone-800 dark:text-stone-200 bg-white dark:bg-[#1A1815]';
+            'border-hairline hover:border-accent hover:bg-accent-soft text-ink bg-surface';
 
           if (showResult) {
             if (isCorrect) {
               optionClass =
-                'border-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-950 dark:text-emerald-200 font-medium';
+                'border-success-border bg-success-soft text-success-ink font-medium';
             } else if (isSelected && !isCorrect) {
               optionClass =
-                'border-rose-700 bg-rose-50 dark:bg-rose-950/40 text-rose-950 dark:text-rose-200 font-medium';
+                'border-danger-border bg-danger-soft text-danger-ink font-medium';
             } else {
-              optionClass = 'border-stone-200 dark:border-stone-800 opacity-45';
+              optionClass = 'border-hairline opacity-45 text-ink-muted';
             }
           } else if (isSelected) {
-            optionClass =
-              'border-[#1D3B8B] dark:border-blue-500 bg-[#EFF3FA] dark:bg-blue-950/40 text-[#1D3B8B] dark:text-blue-200';
+            optionClass = 'border-accent bg-accent-soft text-accent';
           }
 
           return (
@@ -919,17 +912,17 @@ function QuizSection({
               onClick={() => !showResult && onSelectOption(idx)}
               disabled={showResult}
               className={cn(
-                'w-full text-left p-3.5 rounded-xl border transition-colors flex items-center justify-between font-medium cursor-pointer disabled:cursor-default',
+                'w-full text-left p-3.5 rounded-lg border transition-colors flex items-center justify-between font-medium cursor-pointer disabled:cursor-default',
                 largeText ? 'text-base' : 'text-sm',
                 optionClass
               )}
             >
               <span>{opzione}</span>
               {showResult && isCorrect && (
-                <CheckCircle2 className="w-5 h-5 text-emerald-700 dark:text-emerald-400 shrink-0 ml-2" />
+                <CheckCircle2 className="w-5 h-5 text-success-ink shrink-0 ml-2" />
               )}
               {showResult && isSelected && !isCorrect && (
-                <XCircle className="w-5 h-5 text-rose-700 dark:text-rose-400 shrink-0 ml-2" />
+                <XCircle className="w-5 h-5 text-danger-ink shrink-0 ml-2" />
               )}
             </button>
           );
@@ -941,17 +934,17 @@ function QuizSection({
           type="button"
           onClick={onSubmit}
           disabled={selectedOption === null}
-          className="w-full py-3 px-4 bg-[#1D3B8B] hover:bg-[#162D6B] dark:bg-blue-600 dark:hover:bg-blue-500 text-white rounded-xl text-sm font-semibold disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+          className="w-full py-3 px-4 bg-accent-solid hover:bg-accent-solid-hover text-white rounded-lg text-sm font-semibold disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
         >
           Verifica risposta
         </button>
       ) : (
         <div
           className={cn(
-            'p-4 rounded-xl text-sm border',
+            'p-4 rounded-lg text-sm border',
             isUserCorrect
-              ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-950 dark:text-emerald-200 border-emerald-200 dark:border-emerald-800/60'
-              : 'bg-amber-50 dark:bg-amber-950/40 text-amber-950 dark:text-amber-200 border-amber-200 dark:border-amber-800/60'
+              ? 'bg-success-soft text-success-ink border-success-border'
+              : 'bg-ochre-soft text-ink border-ochre-border'
           )}
         >
           <p className="font-semibold mb-1">

@@ -1,44 +1,84 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion } from 'motion/react';
-import { X, NotebookPen, Search, Download, Trash2, ArrowUpRight, FileText } from 'lucide-react';
+import {
+  X,
+  NotebookPen,
+  Search,
+  Download,
+  Trash2,
+  ArrowUpRight,
+  FileText,
+  Copy,
+  Check,
+  Upload,
+  HardDriveDownload,
+} from 'lucide-react';
 import { format, parseISO } from 'date-fns';
 import { it } from 'date-fns/locale';
-import { HOLIDAYS_2026, Holiday, RELIGION_EMOJIS } from '../data/holidays';
+import { Holiday, RELIGION_EMOJIS, getHolidaysForDateKey } from '../data/holidays';
 import { useProgress } from '../context/ProgressContext';
+import { copyTextToClipboard } from '../lib/clipboard';
+import { useModalBehavior } from '../lib/useModalBehavior';
+import { cn } from '../lib/utils';
 
 interface NotesNotebookModalProps {
+  selectedYear?: number;
   onClose: () => void;
   onOpenDate: (date: Date, holidays: Holiday[]) => void;
 }
 
-export function NotesNotebookModal({ onClose, onOpenDate }: NotesNotebookModalProps) {
-  const { getAllNotesSorted, saveNote } = useProgress();
+export function NotesNotebookModal({
+  selectedYear,
+  onClose,
+  onOpenDate,
+}: NotesNotebookModalProps) {
+  const { getAllNotesSorted, saveNote, exportBackupJson, importBackupJson } = useProgress();
   const [query, setQuery] = useState('');
+  const [yearFilter, setYearFilter] = useState<number | 'all'>('all');
+  const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
+  const [copiedAll, setCopiedAll] = useState(false);
+  const [backupNotice, setBackupNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(
+    null
+  );
+  const copyTimerRef = useRef<number | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useModalBehavior(onClose);
 
   useEffect(() => {
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
     return () => {
-      document.body.style.overflow = prevOverflow;
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
     };
   }, []);
 
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
-
   const allNotes = getAllNotesSorted();
+
+  const availableYears = useMemo(() => {
+    const years = new Set<number>();
+    allNotes.forEach((n) => {
+      const y = Number(n.dateKey.slice(0, 4));
+      if (!Number.isNaN(y)) years.add(y);
+    });
+    return Array.from(years).sort((a, b) => a - b);
+  }, [allNotes]);
+
+  const activeYearFilter =
+    yearFilter !== 'all' && availableYears.includes(yearFilter) ? yearFilter : 'all';
+
+  const scopedNotes = useMemo(() => {
+    if (activeYearFilter === 'all') return allNotes;
+    const prefix = `${activeYearFilter}-`;
+    return allNotes.filter((n) => n.dateKey.startsWith(prefix));
+  }, [allNotes, activeYearFilter]);
 
   const enrichedNotes = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return allNotes
+    return scopedNotes
       .map((item) => {
         const dateObj = parseISO(item.dateKey);
-        const dayHolidays = HOLIDAYS_2026.filter((h) => h.date === item.dateKey);
+        const dayHolidays = getHolidaysForDateKey(item.dateKey);
         const dateLabel = format(dateObj, 'EEEE d MMMM yyyy', { locale: it });
         return { ...item, dateObj, dayHolidays, dateLabel };
       })
@@ -52,19 +92,32 @@ export function NotesNotebookModal({ onClose, onOpenDate }: NotesNotebookModalPr
           )
         );
       });
-  }, [allNotes, query]);
+  }, [scopedNotes, query]);
 
-  const triggerDownload = (formatType: 'txt' | 'md') => {
-    if (allNotes.length === 0) return;
+  const exportYearSuffix =
+    activeYearFilter !== 'all'
+      ? String(activeYearFilter)
+      : availableYears.length === 1
+        ? String(availableYears[0])
+        : selectedYear
+          ? `${selectedYear}-archivio`
+          : 'archivio';
 
+  const buildNotesDocument = (formatType: 'txt' | 'md'): string => {
+    const headingYear =
+      activeYearFilter !== 'all'
+        ? ` ${activeYearFilter}`
+        : availableYears.length === 1
+          ? ` ${availableYears[0]}`
+          : '';
     const lines: string[] =
       formatType === 'md'
-        ? ['# EduReligioni 2026 — Quaderno Appunti', '']
-        : ['EDURELIGIONI 2026 — QUADERNO APPUNTI', '====================================', ''];
+        ? [`# EduReligioni${headingYear} — Quaderno Appunti`, '']
+        : [`EDURELIGIONI${headingYear} — QUADERNO APPUNTI`, '====================================', ''];
 
-    allNotes.forEach(({ dateKey, text }) => {
+    scopedNotes.forEach(({ dateKey, text }) => {
       const dateLabel = format(parseISO(dateKey), 'EEEE d MMMM yyyy', { locale: it });
-      const dayHolidays = HOLIDAYS_2026.filter((h) => h.date === dateKey);
+      const dayHolidays = getHolidaysForDateKey(dateKey);
       const subject =
         dayHolidays.length > 0
           ? dayHolidays.map((h) => `${h.name} (${h.religion})`).join(' + ')
@@ -84,17 +137,71 @@ export function NotesNotebookModal({ onClose, onOpenDate }: NotesNotebookModalPr
       }
     });
 
+    return lines.join('\n');
+  };
+
+  const handleCopyAll = async () => {
+    if (scopedNotes.length === 0) return;
+    const ok = await copyTextToClipboard(buildNotesDocument('txt'));
+    if (!ok) return;
+    setCopiedAll(true);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopiedAll(false);
+      copyTimerRef.current = null;
+    }, 2500);
+  };
+
+  const triggerDownload = (formatType: 'txt' | 'md') => {
+    if (scopedNotes.length === 0) return;
+    const content = buildNotesDocument(formatType);
     const mime =
       formatType === 'md' ? 'text/markdown;charset=utf-8' : 'text/plain;charset=utf-8';
-    const blob = new Blob([lines.join('\n')], { type: mime });
+    const blob = new Blob([content], { type: mime });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `appunti-edureligioni-2026.${formatType}`;
+    link.download = `appunti-edureligioni-${exportYearSuffix}.${formatType}`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const handleExportBackup = () => {
+    const json = exportBackupJson();
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `edureligioni-backup-${format(new Date(), 'yyyy-MM-dd')}.json`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setBackupNotice({ kind: 'ok', text: 'Backup JSON salvato sul dispositivo.' });
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const raw = await file.text();
+      const res = importBackupJson(raw);
+      if (res.ok) {
+        setBackupNotice({
+          kind: 'ok',
+          text: `Backup importato: ${res.importedNotes} ${res.importedNotes === 1 ? 'appunto' : 'appunti'} e ${res.importedDates} giorni esplorati uniti al diario.`,
+        });
+      } else {
+        setBackupNotice({ kind: 'err', text: res.error || 'Impossibile importare il backup.' });
+      }
+    } catch {
+      setBackupNotice({ kind: 'err', text: 'Errore nella lettura del file selezionato.' });
+    }
   };
 
   return (
@@ -109,7 +216,7 @@ export function NotesNotebookModal({ onClose, onOpenDate }: NotesNotebookModalPr
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
         transition={{ duration: 0.18 }}
-        className="absolute inset-0 bg-stone-950/60 dark:bg-black/75 backdrop-blur-sm"
+        className="absolute inset-0 bg-[var(--overlay-bg)] backdrop-blur-sm"
         onClick={onClose}
       />
 
@@ -118,28 +225,28 @@ export function NotesNotebookModal({ onClose, onOpenDate }: NotesNotebookModalPr
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.96, y: 12 }}
         transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-        className="relative w-full max-w-2xl bg-white dark:bg-[#1A1815] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] border border-stone-200 dark:border-stone-800"
+        className="relative w-full max-w-2xl bg-surface rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] border border-hairline"
       >
         {/* Header */}
-        <div className="shrink-0 p-6 sm:p-7 bg-stone-900 dark:bg-[#141210] text-white flex items-start justify-between gap-4 border-b border-stone-800">
+        <div className="shrink-0 p-6 sm:p-7 bg-[#161922] text-white flex items-start justify-between gap-4 border-b border-white/10">
           <div>
             <div className="text-xs font-semibold tracking-wide text-amber-300/90 mb-1.5 flex items-center gap-2">
               <NotebookPen className="w-4 h-4 shrink-0" />
               <span>Archivio personale docente</span>
               <span aria-hidden="true">·</span>
-              <span className="tabular-nums text-stone-300">
+              <span className="tabular-nums text-white/75">
                 {allNotes.length} {allNotes.length === 1 ? 'nota' : 'note'}
               </span>
             </div>
             <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight">
-              Quaderno Appunti 2026
+              Quaderno Appunti
             </h2>
           </div>
 
           <button
             type="button"
             onClick={onClose}
-            className="p-2.5 bg-white/15 hover:bg-white/25 rounded-full transition-colors text-white cursor-pointer shrink-0"
+            className="p-2 sm:p-2.5 bg-white/15 hover:bg-white/25 rounded-lg transition-colors text-white cursor-pointer shrink-0"
             title="Chiudi (Esc)"
             aria-label="Chiudi Quaderno Appunti"
           >
@@ -147,71 +254,183 @@ export function NotesNotebookModal({ onClose, onOpenDate }: NotesNotebookModalPr
           </button>
         </div>
 
+        {/* Hidden JSON backup file input */}
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".json,application/json"
+          onChange={handleImportFile}
+          className="sr-only"
+          aria-label="Seleziona file di backup JSON EduReligioni"
+        />
+
+        {/* Portable Backup Bar (always accessible to import/export across classroom devices) */}
+        <div className="shrink-0 px-6 py-2.5 bg-surface border-b border-hairline flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="text-ink-muted">
+            Trasferisci diario e appunti tra casa e LIM in classe
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleExportBackup}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-surface-subtle hover:bg-surface-hover border border-hairline text-ink-secondary hover:text-ink font-medium transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <HardDriveDownload className="w-3.5 h-3.5 text-accent" />
+              <span>Salva backup</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-surface-subtle hover:bg-surface-hover border border-hairline text-ink-secondary hover:text-ink font-medium transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Upload className="w-3.5 h-3.5 text-ochre" />
+              <span>Importa backup</span>
+            </button>
+          </div>
+        </div>
+
+        {backupNotice && (
+          <div
+            role="status"
+            aria-live="polite"
+            className={cn(
+              'shrink-0 px-6 py-2.5 text-xs font-medium border-b flex items-center justify-between gap-3',
+              backupNotice.kind === 'ok'
+                ? 'bg-success-soft text-success-ink border-success-border'
+                : 'bg-danger-soft text-danger-ink border-danger-border'
+            )}
+          >
+            <span>{backupNotice.text}</span>
+            <button
+              type="button"
+              onClick={() => setBackupNotice(null)}
+              className="underline underline-offset-2 cursor-pointer shrink-0"
+            >
+              Chiudi
+            </button>
+          </div>
+        )}
+
         {/* Toolbar */}
         {allNotes.length > 0 && (
-          <div className="shrink-0 px-6 py-3.5 bg-stone-100/80 dark:bg-stone-900/80 border-b border-stone-200 dark:border-stone-800 flex flex-wrap items-center justify-between gap-3">
-            <div className="relative flex-1 min-w-48">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-stone-400" />
-              <input
-                type="text"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Filtra nei tuoi appunti..."
-                aria-label="Filtra nei tuoi appunti"
-                className="w-full pl-8 pr-3 py-1.5 bg-white dark:bg-[#1A1815] border border-stone-200 dark:border-stone-800 rounded-lg text-xs text-stone-900 dark:text-stone-100 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-[#1D3B8B]"
-              />
+          <div className="shrink-0 px-6 py-3.5 bg-surface-subtle border-b border-hairline space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="relative flex-1 min-w-48">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-ink-muted" />
+                <input
+                  type="text"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Filtra nei tuoi appunti..."
+                  aria-label="Filtra nei tuoi appunti"
+                  className="w-full pl-8 pr-3 py-1.5 bg-surface border border-hairline rounded-lg text-xs text-ink placeholder:text-ink-muted focus:outline-none focus:ring-2 focus:ring-accent"
+                />
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleCopyAll}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface border border-hairline text-xs font-semibold text-ink-secondary hover:text-ink hover:border-accent transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  {copiedAll ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                      <span>Copiati</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Copia</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => triggerDownload('txt')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface border border-hairline text-xs font-semibold text-ink-secondary hover:text-ink hover:border-accent transition-colors cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>.txt</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => triggerDownload('md')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-accent-solid hover:bg-accent-solid-hover text-xs font-semibold text-white transition-colors cursor-pointer"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  <span>Markdown</span>
+                </button>
+              </div>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => triggerDownload('txt')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white dark:bg-stone-800 border border-stone-200 dark:border-stone-700 text-xs font-semibold text-stone-700 dark:text-stone-200 hover:border-[#1D3B8B] dark:hover:border-blue-400 transition-colors cursor-pointer"
+            {availableYears.length > 1 && (
+              <div
+                className="flex items-center gap-1.5 overflow-x-auto pb-0.5"
+                role="group"
+                aria-label="Filtra appunti per anno"
               >
-                <Download className="w-3.5 h-3.5" />
-                <span>.txt</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => triggerDownload('md')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1D3B8B] hover:bg-[#162F72] dark:bg-blue-600 dark:hover:bg-blue-500 text-xs font-semibold text-white transition-colors cursor-pointer"
-              >
-                <FileText className="w-3.5 h-3.5" />
-                <span>Markdown</span>
-              </button>
-            </div>
+                <button
+                  type="button"
+                  onClick={() => setYearFilter('all')}
+                  aria-pressed={activeYearFilter === 'all'}
+                  className={cn(
+                    'px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
+                    activeYearFilter === 'all'
+                      ? 'bg-accent-solid text-white font-semibold'
+                      : 'text-ink-muted hover:text-ink hover:bg-surface-hover'
+                  )}
+                >
+                  Tutti gli anni ({allNotes.length})
+                </button>
+                {availableYears.map((y) => (
+                  <button
+                    key={y}
+                    type="button"
+                    onClick={() => setYearFilter(y)}
+                    aria-pressed={activeYearFilter === y}
+                    className={cn(
+                      'px-2.5 py-1 rounded-md text-xs font-medium tabular-nums transition-colors cursor-pointer whitespace-nowrap',
+                      activeYearFilter === y
+                        ? 'bg-accent-solid text-white font-semibold'
+                        : 'text-ink-muted hover:text-ink hover:bg-surface-hover'
+                    )}
+                  >
+                    {y}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
         {/* Notes List */}
-        <div className="p-6 overflow-y-auto flex-1 min-h-0 bg-[#F9F7F2] dark:bg-[#11100E] space-y-4">
+        <div className="p-6 overflow-y-auto flex-1 min-h-0 bg-canvas space-y-4">
           {allNotes.length === 0 ? (
-            <div className="bg-white dark:bg-[#1A1815] p-8 rounded-2xl border border-stone-200/90 dark:border-stone-800 text-center space-y-2">
-              <NotebookPen className="w-8 h-8 text-amber-600/70 dark:text-amber-400/70 mx-auto mb-2" />
-              <p className="font-display text-lg font-semibold text-stone-900 dark:text-white">
-                Nessun appunto salvato
-              </p>
-              <p className="text-sm text-stone-600 dark:text-stone-400 max-w-md mx-auto">
+            <div className="bg-surface p-8 rounded-xl border border-hairline text-center space-y-2">
+              <NotebookPen className="w-8 h-8 text-ochre mx-auto mb-2" />
+              <p className="font-display text-lg font-semibold text-ink">Nessun appunto salvato</p>
+              <p className="text-sm text-ink-secondary max-w-md mx-auto">
                 Apri una qualsiasi data del calendario e usa la sezione «Appunti per la lezione»
                 per salvare scalette, collegamenti o spunti per la classe.
               </p>
             </div>
           ) : enrichedNotes.length === 0 ? (
-            <p className="text-sm text-stone-500 dark:text-stone-400 text-center py-8">
+            <p className="text-sm text-ink-muted text-center py-8">
               Nessun appunto corrisponde alla ricerca «{query.trim()}».
             </p>
           ) : (
             enrichedNotes.map((item) => (
               <article
                 key={item.dateKey}
-                className="bg-white dark:bg-[#1A1815] p-5 rounded-2xl border border-stone-200/90 dark:border-stone-800 space-y-3"
+                className="bg-surface p-5 rounded-xl border border-hairline space-y-3"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="text-xs font-semibold text-stone-500 dark:text-stone-400 capitalize tabular-nums">
+                    <p className="text-xs font-semibold text-ink-muted capitalize tabular-nums">
                       {item.dateLabel}
                     </p>
-                    <h3 className="font-display text-base font-semibold text-stone-900 dark:text-white mt-0.5">
+                    <h3 className="font-display text-base font-semibold text-ink mt-0.5">
                       {item.dayHolidays.length > 0
                         ? item.dayHolidays
                             .map((h) => `${RELIGION_EMOJIS[h.religion]} ${h.name}`)
@@ -224,20 +443,42 @@ export function NotesNotebookModal({ onClose, onOpenDate }: NotesNotebookModalPr
                     <button
                       type="button"
                       onClick={() => onOpenDate(item.dateObj, item.dayHolidays)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-stone-100 dark:bg-stone-800 hover:bg-[#1D3B8B] hover:text-white dark:hover:bg-blue-600 text-xs font-semibold text-stone-700 dark:text-stone-200 transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-surface-muted hover:bg-accent-solid hover:text-white text-xs font-semibold text-ink transition-colors cursor-pointer"
                     >
                       <span>Apri</span>
                       <ArrowUpRight className="w-3.5 h-3.5" />
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => saveNote(item.dateKey, '')}
-                      className="p-1.5 rounded-lg text-stone-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors cursor-pointer"
-                      title="Elimina appunto"
-                      aria-label={`Elimina appunto del ${item.dateLabel}`}
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    {confirmDeleteKey === item.dateKey ? (
+                      <div className="inline-flex items-center gap-1.5 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            saveNote(item.dateKey, '');
+                            setConfirmDeleteKey(null);
+                          }}
+                          className="px-2 py-1 rounded-lg bg-rose-700 hover:bg-rose-800 text-white font-semibold cursor-pointer"
+                        >
+                          Elimina
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteKey(null)}
+                          className="px-2 py-1 rounded-lg text-ink-muted hover:text-ink cursor-pointer"
+                        >
+                          Annulla
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteKey(item.dateKey)}
+                        className="p-1.5 rounded-lg text-ink-muted hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors cursor-pointer"
+                        title="Elimina appunto"
+                        aria-label={`Elimina appunto del ${item.dateLabel}`}
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -246,7 +487,7 @@ export function NotesNotebookModal({ onClose, onOpenDate }: NotesNotebookModalPr
                   onChange={(e) => saveNote(item.dateKey, e.target.value)}
                   rows={3}
                   aria-label={`Modifica appunto del ${item.dateLabel}`}
-                  className="w-full p-3 rounded-xl bg-[#F9F7F2] dark:bg-[#11100E] border border-stone-200/90 dark:border-stone-800 text-sm text-stone-800 dark:text-stone-200 focus:outline-none focus:ring-2 focus:ring-[#1D3B8B] resize-y leading-relaxed"
+                  className="w-full p-3 rounded-lg bg-canvas border border-hairline text-sm text-ink focus:outline-none focus:ring-2 focus:ring-accent resize-y leading-relaxed"
                 />
               </article>
             ))
