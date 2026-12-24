@@ -1,12 +1,20 @@
 import { addDays, format, parseISO } from 'date-fns';
-import { Holiday } from '../data/holidays';
+import { Holiday } from '../data/holidays.ts';
+import { downloadTextFile } from './download.ts';
+
+function stripControlChars(value: string): string {
+  return value.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
+}
 
 function escapeIcsText(value: string): string {
-  return value
+  return stripControlChars(value)
     .replace(/\\/g, '\\\\')
-    .replace(/\r?\n/g, '\\n')
     .replace(/;/g, '\\;')
     .replace(/,/g, '\\,');
+}
+
+function sanitizeIcsUid(value: string): string {
+  return value.replace(/[^a-zA-Z0-9._-]/g, '-');
 }
 
 export function buildIcsCalendar(holidays: Holiday[], year: number): string {
@@ -33,7 +41,7 @@ export function buildIcsCalendar(holidays: Holiday[], year: number): string {
     const dtEnd = format(endDate, 'yyyyMMdd');
 
     lines.push('BEGIN:VEVENT');
-    lines.push(`UID:edureligioni-${holiday.id}-${year}@edureligioni.local`);
+    lines.push(`UID:edureligioni-${sanitizeIcsUid(holiday.id)}-${year}@edureligioni.local`);
     lines.push(`DTSTAMP:${stamp}`);
     lines.push(`DTSTART;VALUE=DATE:${dtStart}`);
     lines.push(`DTEND;VALUE=DATE:${dtEnd}`);
@@ -52,16 +60,13 @@ export function buildIcsCalendar(holidays: Holiday[], year: number): string {
   return `${lines.join('\r\n')}\r\n`;
 }
 
-export function downloadHolidaysIcs(holidays: Holiday[], year: number): void {
+export function downloadHolidaysIcs(holidays: Holiday[], year: number, suffix?: string): void {
   if (holidays.length === 0) return;
   const content = buildIcsCalendar(holidays, year);
-  const blob = new Blob([content], { type: 'text/calendar;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `edureligioni-${year}.ics`;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  const safeSuffix = suffix ? `-${suffix.replace(/[^a-z0-9-]/gi, '')}` : '';
+  downloadTextFile(
+    `edureligioni-${year}${safeSuffix}.ics`,
+    content,
+    'text/calendar;charset=utf-8'
+  );
 }

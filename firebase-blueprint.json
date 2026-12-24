@@ -1,0 +1,101 @@
+{
+  "entities": {
+    "TeacherProgress": {
+      "title": "TeacherProgress",
+      "description": "Private exploration and quiz progress synced across devices for an authenticated teacher.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the teacher owning this progress record."
+        },
+        "exploredDates": {
+          "type": "array",
+          "description": "Bounded list (max 500) of explored calendar ISO dates (YYYY-MM-DD)."
+        },
+        "quizAnswered": {
+          "type": "integer",
+          "description": "Total number of distinct quiz questions answered (0..10000)."
+        },
+        "quizCorrect": {
+          "type": "integer",
+          "description": "Total number of correctly answered quiz questions (0..quizAnswered)."
+        },
+        "completedQuizKeys": {
+          "type": "array",
+          "description": "Bounded list (max 600) of completed quiz identifiers."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the teacher cloud profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest cloud sync."
+        }
+      },
+      "required": [
+        "ownerId",
+        "exploredDates",
+        "quizAnswered",
+        "quizCorrect",
+        "completedQuizKeys",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LessonNote": {
+      "title": "LessonNote",
+      "description": "A single private teacher lesson note anchored to a calendar date (2026-2035).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the teacher who authored the note."
+        },
+        "dateKey": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^(202[6-9]|203[0-5])-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$",
+          "description": "Calendar ISO date (YYYY-MM-DD) within 2026-2035."
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000,
+          "description": "Plain-text lesson note content for classroom teaching."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the note was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the note was last edited."
+        }
+      },
+      "required": ["ownerId", "dateKey", "text", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/teachers/{userId}": {
+      "schema": { "$ref": "#/entities/TeacherProgress" },
+      "description": "Private teacher progress document keyed by Firebase Auth UID."
+    },
+    "/teachers/{userId}/notes/{dateKey}": {
+      "schema": { "$ref": "#/entities/LessonNote" },
+      "description": "Private per-date lesson notes subcollection owned by the parent teacher."
+    }
+  }
+}

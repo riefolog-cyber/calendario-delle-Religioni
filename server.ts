@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import Database from 'better-sqlite3';
 import { GoogleGenAI } from '@google/genai';
@@ -202,21 +203,33 @@ function verifySameOriginPost(req: Request, res: Response, next: NextFunction): 
     return;
   }
 
+  const rawHost = (req.headers['x-forwarded-host'] || req.headers.host || '')
+    .toString()
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+
   const origin = req.headers.origin;
   if (origin) {
     try {
       const originHost = new URL(origin).host.toLowerCase();
-      const rawHost = (req.headers['x-forwarded-host'] || req.headers.host || '')
-        .toString()
-        .split(',')[0]
-        .trim()
-        .toLowerCase();
       if (rawHost && originHost !== rawHost) {
         res.status(403).json({ error: 'Origine della richiesta non consentita.' });
         return;
       }
     } catch {
       res.status(403).json({ error: 'Origine della richiesta non valida.' });
+      return;
+    }
+  } else if (req.headers.referer) {
+    try {
+      const refererHost = new URL(req.headers.referer).host.toLowerCase();
+      if (rawHost && refererHost !== rawHost) {
+        res.status(403).json({ error: 'Referer della richiesta non consentito.' });
+        return;
+      }
+    } catch {
+      res.status(403).json({ error: 'Referer della richiesta non valido.' });
       return;
     }
   }
@@ -228,6 +241,14 @@ function verifySameOriginPost(req: Request, res: Response, next: NextFunction): 
   }
 
   next();
+}
+
+function formatSafeErrorLog(err: unknown): string {
+  if (err instanceof Error) {
+    const cleanMsg = err.message.replace(/[\r\n]+/g, ' ').slice(0, 240);
+    return `${err.name}: ${cleanMsg}`;
+  }
+  return String(err).replace(/[\r\n]+/g, ' ').slice(0, 240);
 }
 
 // -------------------------------------------------------------
@@ -374,7 +395,7 @@ async function generateStructuredJson(
     );
     return cleanAndParseJson(interaction.output_text);
   } catch (primaryErr) {
-    console.warn(`[EduReligioni] ${PRIMARY_MODEL} fallback triggered:`, primaryErr);
+    console.warn(`[EduReligioni] ${PRIMARY_MODEL} fallback triggered:`, formatSafeErrorLog(primaryErr));
     const fallbackInteraction = await withTimeout(
       ai.interactions.create({
         model: FALLBACK_MODEL,
@@ -538,7 +559,8 @@ const DAILY_REFLECTION_SCHEMA = {
 // -------------------------------------------------------------
 // Express server setup
 // -------------------------------------------------------------
-async function startServer() {
+export async function createApp(options: { attachFrontend?: boolean } = {}) {
+  const { attachFrontend = true } = options;
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
@@ -552,7 +574,7 @@ async function startServer() {
     if (process.env.NODE_ENV === 'production') {
       res.setHeader(
         'Content-Security-Policy',
-        "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+        "default-src 'self'; script-src 'self' 'unsafe-inline' https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://lh3.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com wss://*.firebaseio.com; frame-src 'self' https://*.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'self'; form-action 'self'"
       );
     }
     next();
@@ -560,6 +582,7 @@ async function startServer() {
 
   app.use('/api', (_req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     next();
   });
 
@@ -590,9 +613,14 @@ async function startServer() {
     verifySameOriginPost,
     apiRateLimiter,
     async (req: Request, res: Response) => {
-      const holidayName = sanitizeInput(req.body?.holidayName, 120);
-      const religion = sanitizeInput(req.body?.religion, 80);
-      const forceRefresh = req.body?.forceRefresh === true;
+      if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+        res.status(400).json({ error: 'Corpo della richiesta JSON non valido.' });
+        return;
+      }
+
+      const holidayName = sanitizeInput(req.body.holidayName, 120);
+      const religion = sanitizeInput(req.body.religion, 80);
+      const forceRefresh = req.body.forceRefresh === true;
 
       if (!holidayName || !religion) {
         res.status(400).json({ error: 'Parametri holidayName e religion obbligatori.' });
@@ -618,7 +646,7 @@ Sviluppa contesto storico, significato teologico o spirituale, simboli e pratich
         );
         res.json(result);
       } catch (err: unknown) {
-        console.error('[EduReligioni] /api/holiday-insight error:', err);
+        console.error('[EduReligioni] /api/holiday-insight error:', formatSafeErrorLog(err));
         const { status, message } = normalizeServerError(
           err,
           'Errore nella generazione della scheda didattica.'
@@ -633,8 +661,13 @@ Sviluppa contesto storico, significato teologico o spirituale, simboli e pratich
     verifySameOriginPost,
     apiRateLimiter,
     async (req: Request, res: Response) => {
-      const dateKey = sanitizeInput(req.body?.dateKey, 10);
-      const forceRefresh = req.body?.forceRefresh === true;
+      if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+        res.status(400).json({ error: 'Corpo della richiesta JSON non valido.' });
+        return;
+      }
+
+      const dateKey = sanitizeInput(req.body.dateKey, 10);
+      const forceRefresh = req.body.forceRefresh === true;
 
       if (!isValidIsoDate(dateKey)) {
         res.status(400).json({
@@ -662,7 +695,7 @@ Includi una citazione autentica (autore e tradizione), una domanda aperta per la
         );
         res.json(result);
       } catch (err: unknown) {
-        console.error('[EduReligioni] /api/daily-reflection error:', err);
+        console.error('[EduReligioni] /api/daily-reflection error:', formatSafeErrorLog(err));
         const { status, message } = normalizeServerError(
           err,
           'Errore nella generazione della riflessione quotidiana.'
@@ -672,33 +705,45 @@ Includi una citazione autentica (autore e tradizione), una domanda aperta per la
     }
   );
 
-  if (process.env.NODE_ENV !== 'production') {
-    const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
-    });
-    app.use(vite.middlewares);
-  } else {
-    const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(
-      '/assets',
-      express.static(path.join(distDir, 'assets'), { maxAge: '1y', immutable: true })
-    );
-    app.use(express.static(distDir, { maxAge: 0 }));
-    app.get('*', (_req: Request, res: Response) => {
-      res.setHeader('Cache-Control', 'no-cache');
-      res.sendFile(path.join(distDir, 'index.html'));
-    });
+  // Explicit JSON 404 for unknown /api/* endpoints (never fall through to SPA HTML)
+  app.all('/api/*', (_req: Request, res: Response) => {
+    res.status(404).json({ error: 'Endpoint API non trovato.' });
+  });
+
+  if (attachFrontend) {
+    if (process.env.NODE_ENV !== 'production') {
+      const { createServer: createViteServer } = await import('vite');
+      const vite = await createViteServer({
+        server: { middlewareMode: true },
+        appType: 'spa',
+      });
+      app.use(vite.middlewares);
+    } else {
+      const distDir = path.resolve(process.cwd(), 'dist');
+      app.use(
+        '/assets',
+        express.static(path.join(distDir, 'assets'), { maxAge: '1y', immutable: true })
+      );
+      app.use(express.static(distDir, { maxAge: 0 }));
+      app.get('*', (_req: Request, res: Response) => {
+        res.setHeader('Cache-Control', 'no-cache');
+        res.sendFile(path.join(distDir, 'index.html'));
+      });
+    }
   }
 
   // Final catch-all error handler (never expose internal stack traces)
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
-    console.error('[EduReligioni] Unhandled server error:', err);
+    console.error('[EduReligioni] Unhandled server error:', formatSafeErrorLog(err));
     if (res.headersSent) return;
     res.status(500).json({ error: 'Errore interno del server.' });
   });
 
+  return app;
+}
+
+async function startServer() {
+  const app = await createApp({ attachFrontend: true });
   const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`[EduReligioni] Server active on http://0.0.0.0:${PORT}`);
   });
@@ -719,7 +764,13 @@ Includi una citazione autentica (autore e tradizione), una domanda aperta per la
   process.once('SIGINT', shutdown);
 }
 
-startServer().catch((err) => {
-  console.error('[EduReligioni] Fatal startup error:', err);
-  process.exit(1);
-});
+const isMainModule =
+  typeof process.argv[1] === 'string' &&
+  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+
+if (isMainModule) {
+  startServer().catch((err) => {
+    console.error('[EduReligioni] Fatal startup error:', err);
+    process.exit(1);
+  });
+}

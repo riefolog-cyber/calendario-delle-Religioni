@@ -14,11 +14,24 @@ export default defineConfig(() => {
     build: {
       rollupOptions: {
         output: {
-          manualChunks: {
-            'react-vendor': ['react', 'react-dom'],
-            'motion-vendor': ['motion'],
-            'date-vendor': ['date-fns'],
-            'icons-vendor': ['lucide-react'],
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return undefined;
+            if (/[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/.test(id)) {
+              return 'react-vendor';
+            }
+            if (/[\\/]node_modules[\\/](motion|framer-motion)[\\/]/.test(id)) {
+              return 'motion-vendor';
+            }
+            if (/[\\/]node_modules[\\/]date-fns[\\/]/.test(id)) {
+              return 'date-vendor';
+            }
+            if (/[\\/]node_modules[\\/](firebase|@firebase)[\\/]/.test(id)) {
+              return 'firebase-vendor';
+            }
+            if (/[\\/]node_modules[\\/]lucide-react[\\/]/.test(id)) {
+              return 'icons-vendor';
+            }
+            return undefined;
           },
         },
       },

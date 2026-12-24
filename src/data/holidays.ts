@@ -1,5 +1,10 @@
 import { differenceInCalendarDays, isLeapYear, parseISO, startOfDay } from 'date-fns';
-import { MIN_CALENDAR_YEAR, MAX_CALENDAR_YEAR, isSupportedYear } from './dailyCurriculum.ts';
+import {
+  MIN_CALENDAR_YEAR,
+  MAX_CALENDAR_YEAR,
+  SUPPORTED_YEARS,
+  isSupportedYear,
+} from './dailyCurriculum.ts';
 
 export type Religion =
   | 'Cristianesimo'
@@ -498,18 +503,92 @@ export function getHolidaysForDateKey(dateKey: string): Holiday[] {
   return getDateMapForYear(year).get(dateKey) ?? [];
 }
 
-// Authoritative allowlist of canonical (holidayName, religion) pairs for server validation (lazily built)
+// Authoritative allowlist of canonical (holidayName, religion) pairs across 2026–2035 (lazily built)
 let knownHolidayKeys: Set<string> | null = null;
 
 export function isKnownHoliday(name: string, religion: string): boolean {
   if (!knownHolidayKeys) {
-    knownHolidayKeys = new Set<string>(
-      getHolidaysForYear(MIN_CALENDAR_YEAR).map(
-        (h) => `${h.name.toLowerCase()}::${h.religion.toLowerCase()}`
-      )
-    );
+    knownHolidayKeys = new Set<string>();
+    for (const year of SUPPORTED_YEARS) {
+      for (const h of getHolidaysForYear(year)) {
+        knownHolidayKeys.add(`${h.name.toLowerCase()}::${h.religion.toLowerCase()}`);
+      }
+    }
   }
   return knownHolidayKeys.has(`${name.trim().toLowerCase()}::${religion.trim().toLowerCase()}`);
+}
+
+export interface HolidayYearOccurrence {
+  year: number;
+  holiday: Holiday;
+  dateObj: Date;
+}
+
+/**
+ * Returns every observance date of a given holiday across all supported years (2026–2035).
+ */
+export function getHolidayDatesAcrossYears(
+  holidayName: string,
+  religion: Religion
+): HolidayYearOccurrence[] {
+  const targetName = holidayName.trim().toLowerCase();
+  const occurrences: HolidayYearOccurrence[] = [];
+
+  for (const year of SUPPORTED_YEARS) {
+    for (const h of getHolidaysForYear(year)) {
+      if (h.religion === religion && h.name.toLowerCase() === targetName) {
+        occurrences.push({
+          year,
+          holiday: h,
+          dateObj: parseISO(h.date),
+        });
+      }
+    }
+  }
+
+  return occurrences;
+}
+
+/**
+ * Concise pedagogical note explaining how a holiday's calendar date is computed across years.
+ */
+export function getHolidayCalendarSystemNote(holidayName: string, religion: Religion): string {
+  const lower = holidayName.toLowerCase();
+  if (religion === 'Islam') {
+    return 'Calendario lunare islamico (Hijri, 354/355 giorni): la ricorrenza anticipa di circa 10–11 giorni ogni anno solare.';
+  }
+  if (religion === 'Ebraismo') {
+    return 'Calendario lunisolare ebraico: segue le fasi della luna con mesi intercalari (Adar II) per restare allineato alle stagioni.';
+  }
+  if (
+    religion === 'Cristianesimo' &&
+    (lower.includes('pasqua') ||
+      lower.includes('ceneri') ||
+      lower.includes('venerdì santo') ||
+      lower.includes('pentecoste'))
+  ) {
+    return 'Computo pasquale gregoriano: festa mobile legata alla prima domenica dopo il plenilunio successivo all’equinozio di primavera.';
+  }
+  if (religion === 'Induismo' && !lower.includes('makar sankranti')) {
+    return 'Calendario lunisolare indiano (Panchang): determinata dalle fasi lunari (tithi) e dai cicli stagionali.';
+  }
+  if (religion === 'Buddhismo' && (lower.includes('vesak') || lower.includes('puja'))) {
+    return 'Calendario lunisolare buddhista: legata ai pleniluni tradizionali (Uposatha) del ciclo annuale.';
+  }
+  if (
+    lower.includes('capodanno cinese') ||
+    lower.includes('capodanno lunare') ||
+    lower.includes('metà autunno')
+  ) {
+    return 'Calendario lunisolare tradizionale est-asiatico: segue il novilunio o plenilunio stagionale.';
+  }
+  if (religion === 'Sikhismo' && !lower.includes('vaisakhi')) {
+    return 'Calendario Nanakshahi/lunisolare: data mobile legata al ciclo lunare tradizionale indiano.';
+  }
+  if (lower.includes('shunbun') || lower.includes('qingming')) {
+    return 'Calendario solare astronomico: oscilla di un giorno in base al momento esatto dell’equinozio o del termine solare.';
+  }
+  return 'Calendario solare gregoriano: cade in una data fissa ogni anno.';
 }
 
 export interface UpcomingHolidayItem {

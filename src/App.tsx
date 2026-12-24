@@ -21,11 +21,18 @@ import {
   ChevronLeft,
   ChevronRight,
   Layers,
+  WifiOff,
+  Cloud,
+  CloudCheck,
+  LogOut,
+  Loader2,
 } from 'lucide-react';
-import { Calendar } from './components/Calendar';
+import { Calendar, type PeriodFilter } from './components/Calendar';
+import { PrintableStudyPlan } from './components/PrintableStudyPlan';
 import { ThemeToggle } from './components/ThemeToggle';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ThemeProvider } from './context/ThemeContext';
+import { AuthProvider, useAuth } from './context/AuthContext';
 import { ProgressProvider, useProgress } from './context/ProgressContext';
 import {
   Holiday,
@@ -133,10 +140,35 @@ function MainApp() {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
   const [activeSearchIdx, setActiveSearchIdx] = useState(0);
+  const [isOffline, setIsOffline] = useState<boolean>(
+    () => typeof navigator !== 'undefined' && navigator.onLine === false
+  );
+  const [calendarPeriod, setCalendarPeriod] = useState<PeriodFilter>('all');
+  const [calendarMonthFilter, setCalendarMonthFilter] = useState<number | null>(null);
+  const [calendarOnlyOverlaps, setCalendarOnlyOverlaps] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const searchContainerRef = useRef<HTMLDivElement>(null);
 
-  const { exploredDates, quizStats, notesCount, resetProgress } = useProgress();
+  useEffect(() => {
+    const handleOnline = () => setIsOffline(false);
+    const handleOffline = () => setIsOffline(true);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
+  const { user, authReady, isSigningIn, authError, signInWithGoogle, signOutUser } = useAuth();
+  const {
+    exploredDates,
+    quizStats,
+    notesCount,
+    cloudSyncStatus,
+    cloudSyncError,
+    resetProgress,
+  } = useProgress();
 
   const defaultYear = getDefaultCalendarYear();
   const isCurrentRealYear = new Date().getFullYear() === selectedYear;
@@ -360,6 +392,27 @@ function MainApp() {
     openDateInModal(targetDate);
   };
 
+  const handleJumpToDate = useCallback(
+    (targetDate: Date, preferredHoliday?: Holiday) => {
+      const targetYear = targetDate.getFullYear();
+      if (isSupportedYear(targetYear) && targetYear !== selectedYear) {
+        handleYearChange(targetYear);
+      }
+      const dateKey = format(targetDate, 'yyyy-MM-dd');
+      const dayHolidays = getHolidaysForDateKey(dateKey);
+      if (preferredHoliday && dayHolidays.length > 1) {
+        const ordered = [
+          ...dayHolidays.filter((h) => h.id === preferredHoliday.id),
+          ...dayHolidays.filter((h) => h.id !== preferredHoliday.id),
+        ];
+        setSelectedDayData({ date: targetDate, holidays: ordered });
+      } else {
+        setSelectedDayData({ date: targetDate, holidays: dayHolidays });
+      }
+    },
+    [selectedYear, handleYearChange]
+  );
+
   const handleNavigateModalDay = useCallback(
     (offset: number) => {
       if (!selectedDayData) return;
@@ -472,6 +525,20 @@ function MainApp() {
 
       {/* Main Content Area */}
       <main id="top" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-7 sm:py-10 print-hide">
+        {/* Offline Mode Notice (only rendered when browser reports offline) */}
+        {isOffline && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="mb-6 px-4 py-3 rounded-xl bg-ochre-soft border border-ochre-border text-xs sm:text-sm text-ink flex items-center gap-3"
+          >
+            <WifiOff className="w-4 h-4 text-ochre shrink-0" aria-hidden="true" />
+            <span>
+              <strong>Modalità offline attiva:</strong> calendario 2026–2035, Atlante, Sfida Quiz,
+              appunti e schede integrate restano pienamente consultabili.
+            </span>
+          </div>
+        )}
         {/* Mobile Quick Access Strip (keeps Top Bar strictly 1-row / 3-zone) */}
         <div className="md:hidden mb-6 flex items-center gap-2 overflow-x-auto pb-1">
           <button
@@ -1134,6 +1201,63 @@ function MainApp() {
                     <span>Quaderno appunti{notesCount > 0 ? ` (${notesCount})` : ''}</span>
                   </button>
                 </div>
+
+                {/* Optional Teacher Cloud Sync (Offline-first with local fallback) */}
+                {authReady && (
+                  <div className="mt-3.5 pt-3 border-t border-hairline">
+                    {user ? (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="inline-flex items-center gap-1.5 font-semibold text-ink truncate">
+                            {cloudSyncStatus === 'syncing' ? (
+                              <Loader2 className="w-3.5 h-3.5 text-accent animate-spin shrink-0" />
+                            ) : (
+                              <CloudCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                            )}
+                            <span className="truncate" title={user.email || user.displayName || 'Account docente'}>
+                              {user.displayName || user.email || 'Docente'}
+                            </span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void signOutUser()}
+                            className="inline-flex items-center gap-1 text-ink-muted hover:text-ink transition-colors cursor-pointer shrink-0"
+                            title="Disconnetti sincronizzazione cloud (i dati restano salvati localmente)"
+                          >
+                            <LogOut className="w-3 h-3" />
+                            <span>Esci</span>
+                          </button>
+                        </div>
+                        <p className="text-[11px] text-ink-muted">
+                          {cloudSyncError ||
+                            (cloudSyncStatus === 'syncing'
+                              ? 'Sincronizzazione in corso…'
+                              : 'Appunti e progressi sincronizzati tra dispositivi')}
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void signInWithGoogle()}
+                          disabled={isSigningIn || isOffline}
+                          className="w-full py-2 px-3 rounded-lg border border-hairline hover:border-accent-border bg-surface-subtle text-ink-secondary hover:text-accent text-xs font-semibold transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                          title="Accedi con Google per sincronizzare appunti e progressi tra LIM, casa e tablet"
+                        >
+                          {isSigningIn ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Cloud className="w-3.5 h-3.5 text-accent" />
+                          )}
+                          <span>Sincronizza con Google</span>
+                        </button>
+                        {authError && (
+                          <p className="text-[11px] text-ochre leading-snug">{authError}</p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Visual Legend */}
@@ -1218,6 +1342,13 @@ function MainApp() {
                 onYearChange={handleYearChange}
                 holidays={filteredHolidays}
                 onDayClick={handleCalendarDayClick}
+                period={calendarPeriod}
+                onPeriodChange={setCalendarPeriod}
+                activeMonthFilter={calendarMonthFilter}
+                onActiveMonthFilterChange={setCalendarMonthFilter}
+                onlyOverlaps={calendarOnlyOverlaps}
+                onOnlyOverlapsChange={setCalendarOnlyOverlaps}
+                onPrintPlan={() => window.print()}
               />
             </motion.div>
           </div>
@@ -1283,6 +1414,7 @@ function MainApp() {
               holidays={selectedDayData.holidays}
               onClose={() => setSelectedDayData(null)}
               onNavigateDay={handleNavigateModalDay}
+              onJumpToDate={handleJumpToDate}
               onOpenAtlas={(religion) => {
                 setSelectedDayData(null);
                 openAtlasFor(religion);
@@ -1340,6 +1472,17 @@ function MainApp() {
           )}
         </AnimatePresence>
       </Suspense>
+      {/* Multi-page Printable Annual/Period Study Plan (active when no modal is open) */}
+      {!selectedDayData && !isQuizOpen && !isAtlasOpen && !isNotesOpen && !isUpcomingOpen && (
+        <PrintableStudyPlan
+          year={selectedYear}
+          period={calendarPeriod}
+          activeMonthFilter={calendarMonthFilter}
+          onlyOverlaps={calendarOnlyOverlaps}
+          selectedReligions={selectedReligions}
+          holidays={filteredHolidays}
+        />
+      )}
     </div>
   );
 }
@@ -1348,9 +1491,11 @@ export default function App() {
   return (
     <ErrorBoundary>
       <ThemeProvider>
-        <ProgressProvider>
-          <MainApp />
-        </ProgressProvider>
+        <AuthProvider>
+          <ProgressProvider>
+            <MainApp />
+          </ProgressProvider>
+        </AuthProvider>
       </ThemeProvider>
     </ErrorBoundary>
   );

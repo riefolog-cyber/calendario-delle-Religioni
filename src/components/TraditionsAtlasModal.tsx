@@ -48,7 +48,7 @@ export function TraditionsAtlasModal({
   const [copiedComparison, setCopiedComparison] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
 
-  useModalBehavior(onClose);
+  const dialogRef = useModalBehavior(onClose);
 
   useEffect(() => {
     setSelectedReligion(initialReligion);
@@ -187,20 +187,22 @@ export function TraditionsAtlasModal({
       />
 
       <motion.div
+        ref={dialogRef}
+        tabIndex={-1}
         initial={{ opacity: 0, scale: 0.96, y: 12 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.96, y: 12 }}
         transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
         className={cn(
-          'relative w-full bg-surface rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh] border border-hairline transition-[max-width] duration-200',
+          'relative w-full bg-surface rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh] border border-hairline transition-[max-width] duration-200 focus:outline-none',
           compareProfile ? 'max-w-5xl' : 'max-w-3xl'
         )}
       >
         {/* Header */}
         <div
           className={cn(
-            'shrink-0 p-5 sm:p-6 flex items-start justify-between gap-4 transition-colors duration-200',
-            compareProfile ? 'bg-[#161922] text-white' : RELIGION_COLORS[selectedReligion]
+            'shrink-0 p-5 sm:p-6 flex flex-col sm:flex-row sm:items-start justify-between gap-4 transition-colors duration-200',
+            compareProfile ? 'bg-modal-header text-white' : RELIGION_COLORS[selectedReligion]
           )}
         >
           <div className="min-w-0">
@@ -269,7 +271,7 @@ export function TraditionsAtlasModal({
             <button
               type="button"
               onClick={onClose}
-              className="p-2 sm:p-2.5 bg-white/15 hover:bg-white/25 rounded-lg transition-colors text-white cursor-pointer shrink-0"
+              className="p-2 sm:p-2.5 bg-white/15 hover:bg-white/25 rounded-lg transition-colors text-white cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
               title="Chiudi (Esc)"
               aria-label="Chiudi Atlante"
             >
@@ -465,7 +467,7 @@ export function TraditionsAtlasModal({
                       className="flex items-start gap-3 text-sm text-ink-secondary leading-relaxed"
                     >
                       <span className="text-accent font-bold text-xs mt-1 tabular-nums shrink-0">
-                        0{idx + 1}.
+                        {String(idx + 1).padStart(2, '0')}.
                       </span>
                       <span>{principle}</span>
                     </li>
@@ -579,7 +581,9 @@ function ComparisonColumn({
           <ul className="space-y-2 text-xs leading-relaxed text-ink-secondary">
             {profile.corePrinciples.map((p, i) => (
               <li key={i} className="flex items-start gap-2">
-                <span className="text-accent font-bold tabular-nums shrink-0">0{i + 1}.</span>
+                <span className="text-accent font-bold tabular-nums shrink-0">
+                  {String(i + 1).padStart(2, '0')}.
+                </span>
                 <span>{p}</span>
               </li>
             ))}

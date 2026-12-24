@@ -28,13 +28,23 @@ import {
   CalendarPlus,
   ChevronLeft,
   ChevronRight,
+  Printer,
 } from 'lucide-react';
+
+export type PeriodFilter = 'all' | 'q1' | 'q2';
 
 interface CalendarProps {
   year: number;
   onYearChange?: (year: number) => void;
   holidays: Holiday[];
   onDayClick: (date: Date, holidays: Holiday[]) => void;
+  period?: PeriodFilter;
+  onPeriodChange?: (period: PeriodFilter) => void;
+  activeMonthFilter?: number | null;
+  onActiveMonthFilterChange?: (month: number | null) => void;
+  onlyOverlaps?: boolean;
+  onOnlyOverlapsChange?: (next: boolean) => void;
+  onPrintPlan?: () => void;
 }
 
 const WEEKDAYS = [
@@ -47,7 +57,6 @@ const WEEKDAYS = [
   { label: 'D', name: 'Domenica', isWeekend: true },
 ];
 
-type PeriodFilter = 'all' | 'q1' | 'q2';
 type ViewMode = 'grid' | 'list';
 
 export const Calendar = React.memo(function Calendar({
@@ -55,11 +64,39 @@ export const Calendar = React.memo(function Calendar({
   onYearChange,
   holidays,
   onDayClick,
+  period: controlledPeriod,
+  onPeriodChange,
+  activeMonthFilter: controlledMonthFilter,
+  onActiveMonthFilterChange,
+  onlyOverlaps: controlledOnlyOverlaps,
+  onOnlyOverlapsChange,
+  onPrintPlan,
 }: CalendarProps) {
-  const [period, setPeriod] = useState<PeriodFilter>('all');
-  const [activeMonthFilter, setActiveMonthFilter] = useState<number | null>(null);
+  const [internalPeriod, setInternalPeriod] = useState<PeriodFilter>('all');
+  const [internalMonthFilter, setInternalMonthFilter] = useState<number | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>('grid');
-  const [onlyOverlaps, setOnlyOverlaps] = useState(false);
+  const [internalOnlyOverlaps, setInternalOnlyOverlaps] = useState(false);
+
+  const period = controlledPeriod ?? internalPeriod;
+  const setPeriod = (next: PeriodFilter) => {
+    setInternalPeriod(next);
+    onPeriodChange?.(next);
+  };
+
+  const activeMonthFilter =
+    controlledMonthFilter !== undefined ? controlledMonthFilter : internalMonthFilter;
+  const setActiveMonthFilter = (next: number | null) => {
+    setInternalMonthFilter(next);
+    onActiveMonthFilterChange?.(next);
+  };
+
+  const onlyOverlaps = controlledOnlyOverlaps ?? internalOnlyOverlaps;
+  const setOnlyOverlaps = (updater: boolean | ((prev: boolean) => boolean)) => {
+    const nextValue = typeof updater === 'function' ? updater(onlyOverlaps) : updater;
+    setInternalOnlyOverlaps(nextValue);
+    onOnlyOverlapsChange?.(nextValue);
+  };
+
   const { exploredDates, notedDateKeys } = useProgress();
 
   // Only highlight today's ring when viewing the real current calendar year
@@ -180,6 +217,25 @@ export const Calendar = React.memo(function Calendar({
     return mapped;
   }, [filteredMonths, holidaysByMonth, activeMonthFilter]);
 
+  // Exact holidays matching active period/month + overlaps + religion filters (for accurate .ics export)
+  const visiblePeriodHolidays = useMemo(() => {
+    const list: Holiday[] = [];
+    for (const m of filteredMonths) {
+      const items = holidaysByMonth.get(m.monthIndex);
+      if (items) list.push(...items);
+    }
+    return list;
+  }, [filteredMonths, holidaysByMonth]);
+
+  const exportSuffix =
+    activeMonthFilter !== null
+      ? `mese-${String(activeMonthFilter + 1).padStart(2, '0')}`
+      : period !== 'all'
+        ? period
+        : onlyOverlaps
+          ? 'coincidenze'
+          : undefined;
+
   return (
     <div className="space-y-5">
       {/* Archival Toolbar: Year selector, Period filters, Overlaps toggle, Export .ics, View mode & 12-Month Rhythm Strip */}
@@ -289,14 +345,26 @@ export const Calendar = React.memo(function Calendar({
 
             <button
               type="button"
-              onClick={() => downloadHolidaysIcs(effectiveHolidays, year)}
-              disabled={effectiveHolidays.length === 0}
+              onClick={() => downloadHolidaysIcs(visiblePeriodHolidays, year, exportSuffix)}
+              disabled={visiblePeriodHolidays.length === 0}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border bg-surface-subtle border-hairline text-ink-secondary hover:text-accent hover:border-accent-border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-              title="Esporta le festività filtrate in formato calendario (.ics) per Google Calendar, Apple Calendar o Outlook"
+              title="Esporta le festività attualmente visibili in formato calendario (.ics) per Google Calendar, Apple Calendar o Outlook"
             >
               <CalendarPlus className="w-3.5 h-3.5" />
-              <span>Esporta .ics</span>
+              <span className="tabular-nums">Esporta .ics ({visiblePeriodHolidays.length})</span>
             </button>
+
+            {onPrintPlan && (
+              <button
+                type="button"
+                onClick={onPrintPlan}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border bg-surface-subtle border-hairline text-ink-secondary hover:text-accent hover:border-accent-border transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                title="Stampa o salva in PDF il piano didattico del periodo selezionato con coincidenze e appunti del docente"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>Stampa piano</span>
+              </button>
+            )}
 
             <div
               className="inline-flex items-center p-1 bg-surface-subtle rounded-lg gap-0.5 border border-hairline"
@@ -410,37 +478,51 @@ export const Calendar = React.memo(function Calendar({
           })}
         </div>
 
-        {/* Active Coincidenze Quick-Jump Index */}
-        {onlyOverlaps && overlapDaysList.length > 0 && (
-          <div className="pt-3 border-t border-hairline space-y-2">
-            <div className="flex items-center justify-between text-xs text-ink-muted">
-              <span className="font-semibold text-accent">
-                Date con tradizioni sovrapposte nel {year}
+        {/* Active Coincidenze Quick-Jump Index or Empty State */}
+        {onlyOverlaps &&
+          (overlapDaysList.length > 0 ? (
+            <div className="pt-3 border-t border-hairline space-y-2">
+              <div className="flex items-center justify-between text-xs text-ink-muted">
+                <span className="font-semibold text-accent">
+                  Date con tradizioni sovrapposte nel {year}
+                </span>
+                <span className="tabular-nums">{overlapDaysList.length} date</span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {overlapDaysList.map((item) => (
+                  <button
+                    key={item.dateKey}
+                    type="button"
+                    onClick={() => onDayClick(item.dateObj, item.holidays)}
+                    className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-surface-subtle hover:bg-accent-soft border border-hairline hover:border-accent-border text-xs text-ink hover:text-accent transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  >
+                    <span className="font-semibold tabular-nums capitalize text-ink-muted">
+                      {format(item.dateObj, 'd MMM', { locale: it })}
+                    </span>
+                    <span aria-hidden="true" className="text-border-strong">
+                      ·
+                    </span>
+                    <span className="font-medium truncate max-w-[16rem]">
+                      {item.holidays.map((h) => h.name).join(' + ')}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="pt-3 border-t border-hairline flex flex-wrap items-center justify-between gap-3 text-xs text-ink-secondary">
+              <span>
+                Nessuna coincidenza nello stesso giorno nel {year} con le tradizioni selezionate.
               </span>
-              <span className="tabular-nums">{overlapDaysList.length} date</span>
+              <button
+                type="button"
+                onClick={() => setOnlyOverlaps(false)}
+                className="font-semibold text-accent hover:underline underline-offset-4 cursor-pointer"
+              >
+                Mostra tutte le festività
+              </button>
             </div>
-            <div className="flex flex-wrap gap-2">
-              {overlapDaysList.map((item) => (
-                <button
-                  key={item.dateKey}
-                  type="button"
-                  onClick={() => onDayClick(item.dateObj, item.holidays)}
-                  className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-surface-subtle hover:bg-accent-soft border border-hairline hover:border-accent-border text-xs text-ink hover:text-accent transition-colors cursor-pointer"
-                >
-                  <span className="font-semibold tabular-nums capitalize text-ink-muted">
-                    {format(item.dateObj, 'd MMM', { locale: it })}
-                  </span>
-                  <span aria-hidden="true" className="text-border-strong">
-                    ·
-                  </span>
-                  <span className="font-medium truncate max-w-[16rem]">
-                    {item.holidays.map((h) => h.name).join(' + ')}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
+          ))}
       </div>
 
       {viewMode === 'grid' ? (

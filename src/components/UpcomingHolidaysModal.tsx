@@ -36,7 +36,7 @@ export function UpcomingHolidaysModal({
     filteredHolidays.length > 0 ? 'filtered' : 'all'
   );
   const { exploredDates, notedDateKeys } = useProgress();
-  useModalBehavior(onClose);
+  const dialogRef = useModalBehavior(onClose);
 
   const allYearHolidays = useMemo(() => getHolidaysForYear(year), [year]);
   const sourceHolidays =
@@ -70,14 +70,16 @@ export function UpcomingHolidaysModal({
       />
 
       <motion.div
+        ref={dialogRef}
+        tabIndex={-1}
         initial={{ opacity: 0, scale: 0.96, y: 12 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.96, y: 12 }}
         transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-        className="relative w-full max-w-2xl bg-surface rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] border border-hairline"
+        className="relative w-full max-w-2xl bg-surface rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] border border-hairline focus:outline-none"
       >
         {/* Header */}
-        <div className="shrink-0 p-6 sm:p-7 bg-[#161922] text-white flex items-start justify-between gap-4 border-b border-white/10">
+        <div className="shrink-0 p-6 sm:p-7 bg-modal-header text-white flex items-start justify-between gap-4 border-b border-white/10">
           <div>
             <div className="text-xs font-medium tracking-wide text-amber-300 mb-1.5 flex items-center gap-2">
               <CalendarClock className="w-4 h-4 shrink-0" />
@@ -97,7 +99,7 @@ export function UpcomingHolidaysModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-2 sm:p-2.5 bg-white/15 hover:bg-white/25 rounded-lg transition-colors text-white cursor-pointer shrink-0"
+            className="p-2 sm:p-2.5 bg-white/15 hover:bg-white/25 rounded-lg transition-colors text-white cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
             title="Chiudi (Esc)"
             aria-label="Chiudi agenda prossime festività"
           >
@@ -116,8 +118,9 @@ export function UpcomingHolidaysModal({
               <button
                 type="button"
                 onClick={() => setScope('filtered')}
+                aria-pressed={scope === 'filtered'}
                 className={cn(
-                  'px-3 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
+                  'px-3 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
                   scope === 'filtered'
                     ? 'bg-surface text-ink shadow-xs font-semibold'
                     : 'text-ink-muted hover:text-ink'
@@ -128,8 +131,9 @@ export function UpcomingHolidaysModal({
               <button
                 type="button"
                 onClick={() => setScope('all')}
+                aria-pressed={scope === 'all'}
                 className={cn(
-                  'px-3 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
+                  'px-3 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
                   scope === 'all'
                     ? 'bg-surface text-ink shadow-xs font-semibold'
                     : 'text-ink-muted hover:text-ink'
@@ -149,14 +153,15 @@ export function UpcomingHolidaysModal({
             onClick={() =>
               downloadHolidaysIcs(
                 upcomingList.map((item) => item.holiday),
-                year
+                year,
+                'prossime'
               )
             }
             disabled={upcomingList.length === 0}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface border border-hairline text-xs font-semibold text-ink-secondary hover:border-accent hover:text-accent transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface border border-hairline text-xs font-semibold text-ink-secondary hover:border-accent hover:text-accent transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
             <CalendarPlus className="w-3.5 h-3.5" />
-            <span>Esporta .ics</span>
+            <span className="tabular-nums">Esporta .ics ({upcomingList.length})</span>
           </button>
         </div>
 

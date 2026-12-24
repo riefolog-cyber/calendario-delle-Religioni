@@ -1,0 +1,203 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------------------------------------------------------
+    // Global hardened helper primitives
+    // ---------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDateKey(dateKey) {
+      return dateKey is string
+        && dateKey.size() == 10
+        && dateKey.matches('^(202[6-9]|203[0-5])-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidExploredDatesList(arr) {
+      return arr is list
+        && arr.size() <= 500
+        && (arr.size() == 0 || (arr[0] is string && arr[0].size() == 10));
+    }
+
+    function isValidQuizKeysList(arr) {
+      return arr is list
+        && arr.size() <= 600
+        && (arr.size() == 0 || (arr[0] is string && arr[0].size() >= 1 && arr[0].size() <= 140));
+    }
+
+    function isValidTeacherProgress(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'exploredDates',
+          'quizAnswered',
+          'quizCorrect',
+          'completedQuizKeys',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'exploredDates',
+          'quizAnswered',
+          'quizCorrect',
+          'completedQuizKeys',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && isValidExploredDatesList(data.exploredDates)
+        && data.quizAnswered is int
+        && data.quizAnswered >= 0
+        && data.quizAnswered <= 10000
+        && data.quizCorrect is int
+        && data.quizCorrect >= 0
+        && data.quizCorrect <= data.quizAnswered
+        && isValidQuizKeysList(data.completedQuizKeys)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLessonNote(data, userId, dateKey) {
+      return data.keys().hasAll([
+          'ownerId',
+          'dateKey',
+          'text',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'dateKey',
+          'text',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.dateKey is string
+        && isValidDateKey(data.dateKey)
+        && data.dateKey == dateKey
+        && data.text is string
+        && data.text.size() >= 1
+        && data.text.size() <= 4000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function parentTeacherBelongsToCaller(userId) {
+      return exists(/databases/$(database)/documents/teachers/$(userId))
+        && get(/databases/$(database)/documents/teachers/$(userId)).data.ownerId == request.auth.uid;
+    }
+
+    // ---------------------------------------------------------
+    // Private teacher progress document: /teachers/{userId}
+    // ---------------------------------------------------------
+    match /teachers/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidTeacherProgress(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidTeacherProgress(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Sync teacher exploration and quiz progress
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'exploredDates',
+            'quizAnswered',
+            'quizCorrect',
+            'completedQuizKeys',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId);
+
+      // ---------------------------------------------------------
+      // Private lesson notes subcollection: /teachers/{userId}/notes/{dateKey}
+      // ---------------------------------------------------------
+      match /notes/{dateKey} {
+        allow get: if isOwner(userId)
+          && isValidId(userId)
+          && isValidDateKey(dateKey)
+          && parentTeacherBelongsToCaller(userId);
+
+        allow list: if isOwner(userId)
+          && isValidId(userId)
+          && resource.data.ownerId == request.auth.uid
+          && parentTeacherBelongsToCaller(userId);
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidDateKey(dateKey)
+          && isValidLessonNote(incoming(), userId, dateKey)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentTeacherBelongsToCaller(userId);
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidDateKey(dateKey)
+          && isValidLessonNote(incoming(), userId, dateKey)
+          && incoming().ownerId == existing().ownerId
+          && incoming().dateKey == existing().dateKey
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action: Edit note text
+            incoming().diff(existing()).affectedKeys().hasOnly(['text', 'updatedAt'])
+          )
+          && parentTeacherBelongsToCaller(userId);
+
+        allow delete: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidDateKey(dateKey)
+          && parentTeacherBelongsToCaller(userId);
+      }
+    }
+  }
+}

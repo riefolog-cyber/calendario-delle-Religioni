@@ -18,6 +18,7 @@ import { it } from 'date-fns/locale';
 import { Holiday, RELIGION_EMOJIS, getHolidaysForDateKey } from '../data/holidays';
 import { useProgress } from '../context/ProgressContext';
 import { copyTextToClipboard } from '../lib/clipboard';
+import { downloadTextFile } from '../lib/download';
 import { useModalBehavior } from '../lib/useModalBehavior';
 import { cn } from '../lib/utils';
 
@@ -43,7 +44,7 @@ export function NotesNotebookModal({
   const copyTimerRef = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  useModalBehavior(onClose);
+  const dialogRef = useModalBehavior(onClose);
 
   useEffect(() => {
     return () => {
@@ -159,28 +160,16 @@ export function NotesNotebookModal({
     const content = buildNotesDocument(formatType);
     const mime =
       formatType === 'md' ? 'text/markdown;charset=utf-8' : 'text/plain;charset=utf-8';
-    const blob = new Blob([content], { type: mime });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `appunti-edureligioni-${exportYearSuffix}.${formatType}`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    downloadTextFile(`appunti-edureligioni-${exportYearSuffix}.${formatType}`, content, mime);
   };
 
   const handleExportBackup = () => {
     const json = exportBackupJson();
-    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `edureligioni-backup-${format(new Date(), 'yyyy-MM-dd')}.json`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    downloadTextFile(
+      `edureligioni-backup-${format(new Date(), 'yyyy-MM-dd')}.json`,
+      json,
+      'application/json;charset=utf-8'
+    );
     setBackupNotice({ kind: 'ok', text: 'Backup JSON salvato sul dispositivo.' });
   };
 
@@ -192,9 +181,14 @@ export function NotesNotebookModal({
       const raw = await file.text();
       const res = importBackupJson(raw);
       if (res.ok) {
+        const parts = [
+          `${res.importedNotes} ${res.importedNotes === 1 ? 'appunto' : 'appunti'}`,
+          `${res.importedDates} giorni esplorati`,
+          res.importedQuizzes > 0 ? `${res.importedQuizzes} quiz` : null,
+        ].filter(Boolean);
         setBackupNotice({
           kind: 'ok',
-          text: `Backup importato: ${res.importedNotes} ${res.importedNotes === 1 ? 'appunto' : 'appunti'} e ${res.importedDates} giorni esplorati uniti al diario.`,
+          text: `Backup importato: ${parts.join(', ')} uniti al diario.`,
         });
       } else {
         setBackupNotice({ kind: 'err', text: res.error || 'Impossibile importare il backup.' });
@@ -221,14 +215,16 @@ export function NotesNotebookModal({
       />
 
       <motion.div
+        ref={dialogRef}
+        tabIndex={-1}
         initial={{ opacity: 0, scale: 0.96, y: 12 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.96, y: 12 }}
         transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-        className="relative w-full max-w-2xl bg-surface rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] border border-hairline"
+        className="relative w-full max-w-2xl bg-surface rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] border border-hairline focus:outline-none"
       >
         {/* Header */}
-        <div className="shrink-0 p-6 sm:p-7 bg-[#161922] text-white flex items-start justify-between gap-4 border-b border-white/10">
+        <div className="shrink-0 p-6 sm:p-7 bg-modal-header text-white flex items-start justify-between gap-4 border-b border-white/10">
           <div>
             <div className="text-xs font-semibold tracking-wide text-amber-300/90 mb-1.5 flex items-center gap-2">
               <NotebookPen className="w-4 h-4 shrink-0" />
@@ -246,7 +242,7 @@ export function NotesNotebookModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-2 sm:p-2.5 bg-white/15 hover:bg-white/25 rounded-lg transition-colors text-white cursor-pointer shrink-0"
+            className="p-2 sm:p-2.5 bg-white/15 hover:bg-white/25 rounded-lg transition-colors text-white cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
             title="Chiudi (Esc)"
             aria-label="Chiudi Quaderno Appunti"
           >
@@ -416,9 +412,21 @@ export function NotesNotebookModal({
               </p>
             </div>
           ) : enrichedNotes.length === 0 ? (
-            <p className="text-sm text-ink-muted text-center py-8">
-              Nessun appunto corrisponde alla ricerca «{query.trim()}».
-            </p>
+            <div className="text-center py-8 space-y-3">
+              <p className="text-sm text-ink-muted">
+                Nessun appunto corrisponde alla ricerca «{query.trim()}».
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery('');
+                  setYearFilter('all');
+                }}
+                className="text-xs font-semibold text-accent hover:underline underline-offset-4 cursor-pointer"
+              >
+                Mostra tutti gli appunti
+              </button>
+            </div>
           ) : (
             enrichedNotes.map((item) => (
               <article

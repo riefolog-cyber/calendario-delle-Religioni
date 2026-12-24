@@ -41,9 +41,10 @@ export function QuizChallengeModal({ onClose }: QuizChallengeModalProps) {
   const [sessionHistory, setSessionHistory] = useState<SessionAnswerRecord[]>([]);
   const [isFinished, setIsFinished] = useState(false);
   const [started, setStarted] = useState(false);
+  const [isReviewMode, setIsReviewMode] = useState(false);
 
   const { recordQuizAttempt } = useProgress();
-  useModalBehavior(onClose);
+  const dialogRef = useModalBehavior(onClose);
 
   const startNewRound = (chosenTopic: QuizTopicFilter) => {
     const nextQuestions = getQuizSession(chosenTopic, chosenTopic === 'Tutte' ? 5 : 10);
@@ -55,6 +56,21 @@ export function QuizChallengeModal({ onClose }: QuizChallengeModalProps) {
     setSessionScore(0);
     setSessionHistory([]);
     setIsFinished(false);
+    setIsReviewMode(false);
+    setStarted(true);
+  };
+
+  const startMissedReviewRound = () => {
+    const missed = sessionHistory.filter((item) => !item.isCorrect).map((item) => item.question);
+    if (missed.length === 0) return;
+    setQuestions(missed);
+    setCurrentIdx(0);
+    setSelectedOption(null);
+    setHasSubmitted(false);
+    setSessionScore(0);
+    setSessionHistory([]);
+    setIsFinished(false);
+    setIsReviewMode(true);
     setStarted(true);
   };
 
@@ -137,18 +153,20 @@ export function QuizChallengeModal({ onClose }: QuizChallengeModalProps) {
 
       {/* Modal Window */}
       <motion.div
+        ref={dialogRef}
+        tabIndex={-1}
         initial={{ opacity: 0, scale: 0.96, y: 12 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.96, y: 12 }}
         transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-        className="relative w-full max-w-2xl bg-surface rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh] border border-hairline"
+        className="relative w-full max-w-2xl bg-surface rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh] border border-hairline focus:outline-none"
       >
         {/* Header */}
-        <div className="shrink-0 p-6 sm:p-7 bg-[#161922] text-white flex items-start justify-between gap-4 border-b border-white/10">
+        <div className="shrink-0 p-6 sm:p-7 bg-modal-header text-white flex items-start justify-between gap-4 border-b border-white/10">
           <div>
             <div className="text-xs font-medium tracking-wide text-amber-300 mb-1.5 flex items-center gap-2">
               <Trophy className="w-4 h-4 shrink-0" />
-              <span>Verifica per la classe</span>
+              <span>{isReviewMode ? 'Ripasso mirato errori' : 'Verifica per la classe'}</span>
               {started && !isFinished && currentQuestion && (
                 <>
                   <span aria-hidden="true">·</span>
@@ -166,7 +184,7 @@ export function QuizChallengeModal({ onClose }: QuizChallengeModalProps) {
           <button
             type="button"
             onClick={onClose}
-            className="p-2 sm:p-2.5 bg-white/15 hover:bg-white/25 rounded-lg transition-colors text-white cursor-pointer shrink-0"
+            className="p-2 sm:p-2.5 bg-white/15 hover:bg-white/25 rounded-lg transition-colors text-white cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
             title="Chiudi (Esc)"
             aria-label="Chiudi finestra"
           >
@@ -281,19 +299,34 @@ export function QuizChallengeModal({ onClose }: QuizChallengeModalProps) {
                   </p>
                 </div>
 
-                <div className="flex flex-col sm:flex-row gap-3 pt-2">
+                <div className="flex flex-col sm:flex-row flex-wrap gap-2.5 pt-2">
+                  {sessionHistory.some((h) => !h.isCorrect) && (
+                    <button
+                      type="button"
+                      onClick={startMissedReviewRound}
+                      className="flex-1 py-3 px-4 bg-ochre-soft hover:bg-ochre-border/40 text-ink border border-ochre-border rounded-lg text-sm font-semibold transition-colors cursor-pointer inline-flex items-center justify-center gap-2 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                    >
+                      <RotateCcw className="w-4 h-4 text-ochre" />
+                      <span className="tabular-nums">
+                        Ripeti errori ({sessionHistory.filter((h) => !h.isCorrect).length})
+                      </span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => startNewRound(topic)}
-                    className="flex-1 py-3 px-4 bg-accent-solid hover:bg-accent-solid-hover text-white rounded-lg text-sm font-semibold transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
+                    className="flex-1 py-3 px-4 bg-accent-solid hover:bg-accent-solid-hover text-white rounded-lg text-sm font-semibold transition-colors cursor-pointer inline-flex items-center justify-center gap-2 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                   >
                     <RotateCcw className="w-4 h-4" />
-                    <span>Rigioca stesso ambito</span>
+                    <span>Nuova sfida</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => setStarted(false)}
-                    className="flex-1 py-3 px-4 bg-surface-muted hover:bg-surface-hover text-ink rounded-lg text-sm font-semibold transition-colors cursor-pointer"
+                    onClick={() => {
+                      setIsReviewMode(false);
+                      setStarted(false);
+                    }}
+                    className="flex-1 py-3 px-4 bg-surface-muted hover:bg-surface-hover text-ink rounded-lg text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                   >
                     Cambia argomento
                   </button>
@@ -311,14 +344,20 @@ export function QuizChallengeModal({ onClose }: QuizChallengeModalProps) {
                         <div className="flex items-start justify-between gap-3">
                           <p className="text-xs sm:text-sm font-semibold text-ink">
                             <span className="text-ink-muted tabular-nums mr-1.5">
-                              0{idx + 1}.
+                              {String(idx + 1).padStart(2, '0')}.
                             </span>
                             {item.question.domanda}
                           </p>
                           {item.isCorrect ? (
-                            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                            <CheckCircle2
+                              className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5"
+                              aria-label="Risposta corretta"
+                            />
                           ) : (
-                            <XCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                            <XCircle
+                              className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5"
+                              aria-label="Risposta errata"
+                            />
                           )}
                         </div>
                         <p className="text-xs text-ink-secondary">
@@ -454,6 +493,10 @@ export function QuizChallengeModal({ onClose }: QuizChallengeModalProps) {
                     </button>
                   </div>
                 )}
+                <p className="hidden sm:block text-[11px] text-ink-muted text-center">
+                  Scorciatoie tastiera: tasti <kbd className="font-semibold text-ink-secondary">1–4</kbd> per scegliere ·{' '}
+                  <kbd className="font-semibold text-ink-secondary">Invio</kbd> per confermare o proseguire
+                </p>
               </div>
             </div>
           ) : null}

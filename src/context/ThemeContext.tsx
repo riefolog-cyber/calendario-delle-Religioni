@@ -98,11 +98,12 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     setTheme(effectiveTheme === 'dark' ? 'light' : 'dark');
   }, [effectiveTheme, setTheme]);
 
-  return (
-    <ThemeContext.Provider value={{ theme, effectiveTheme, setTheme, toggleTheme }}>
-      {children}
-    </ThemeContext.Provider>
+  const contextValue = React.useMemo<ThemeContextType>(
+    () => ({ theme, effectiveTheme, setTheme, toggleTheme }),
+    [theme, effectiveTheme, setTheme, toggleTheme]
   );
+
+  return <ThemeContext.Provider value={contextValue}>{children}</ThemeContext.Provider>;
 }
 
 export function useTheme() {

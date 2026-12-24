@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useState, useRef, useMemo } from 'react';
 import { motion } from 'motion/react';
 import {
   X,
@@ -6,7 +6,6 @@ import {
   Sparkles,
   Link as LinkIcon,
   MessageCircleQuestion,
-  Loader2,
   CheckCircle2,
   XCircle,
   Sun,
@@ -25,6 +24,8 @@ import {
   Link2,
   Compass,
   ArrowRight,
+  Download,
+  History,
 } from 'lucide-react';
 import {
   Holiday,
@@ -33,6 +34,8 @@ import {
   RELIGION_EMOJIS,
   MIN_CALENDAR_YEAR,
   MAX_CALENDAR_YEAR,
+  getHolidayDatesAcrossYears,
+  getHolidayCalendarSystemNote,
 } from '../data/holidays';
 import {
   getHolidayInsight,
@@ -43,6 +46,7 @@ import {
 import { getThemeImage } from '../assets/reflectionImages';
 import { useProgress } from '../context/ProgressContext';
 import { copyTextToClipboard } from '../lib/clipboard';
+import { downloadTextFile } from '../lib/download';
 import { useModalBehavior } from '../lib/useModalBehavior';
 import { cn } from '../lib/utils';
 import { format } from 'date-fns';
@@ -53,6 +57,7 @@ interface HolidayModalProps {
   holidays: Holiday[];
   onClose: () => void;
   onNavigateDay: (offset: number) => void;
+  onJumpToDate?: (date: Date, preferredHoliday?: Holiday) => void;
   onOpenAtlas?: (religion: Religion) => void;
 }
 
@@ -61,6 +66,7 @@ export function HolidayModal({
   holidays,
   onClose,
   onNavigateDay,
+  onJumpToDate,
   onOpenAtlas,
 }: HolidayModalProps) {
   const [activeIndex, setActiveIndex] = useState(0);
@@ -87,21 +93,41 @@ export function HolidayModal({
   const scrollRef = useRef<HTMLDivElement>(null);
   const copyTimerRef = useRef<number | null>(null);
   const { markExplored, recordQuizAttempt, getNote, saveNote } = useProgress();
-  useModalBehavior(onClose, false);
+  const dialogRef = useModalBehavior(onClose, false);
 
   const dateKey = format(date, 'yyyy-MM-dd');
+  const currentYear = date.getFullYear();
   const canGoPrev = dateKey > `${MIN_CALENDAR_YEAR}-01-01`;
   const canGoNext = dateKey < `${MAX_CALENDAR_YEAR}-12-31`;
 
   const isDailyReflection = holidays.length === 0;
   const safeIndex = activeIndex < holidays.length ? activeIndex : 0;
   const activeHoliday = isDailyReflection ? null : holidays[safeIndex];
+  const activeHolidayId = activeHoliday?.id ?? '';
+  const activeHolidayName = activeHoliday?.name ?? '';
+  const activeHolidayReligion = activeHoliday?.religion ?? null;
   const currentNote = getNote(dateKey);
   const currentRequestKey = isDailyReflection
     ? `daily:${dateKey}`
-    : `holiday:${activeHoliday?.id || ''}`;
+    : `holiday:${activeHolidayId}`;
   const forceRefresh = refreshState !== null && refreshState.key === currentRequestKey;
   const refreshNonce = forceRefresh ? refreshState.nonce : 0;
+
+  const multiYearDates = useMemo(
+    () =>
+      activeHolidayName && activeHolidayReligion
+        ? getHolidayDatesAcrossYears(activeHolidayName, activeHolidayReligion)
+        : [],
+    [activeHolidayName, activeHolidayReligion]
+  );
+
+  const calendarSystemNote = useMemo(
+    () =>
+      activeHolidayName && activeHolidayReligion
+        ? getHolidayCalendarSystemNote(activeHolidayName, activeHolidayReligion)
+        : '',
+    [activeHolidayName, activeHolidayReligion]
+  );
 
   // Clean up feedback timer on unmount
   useEffect(() => {
@@ -148,10 +174,10 @@ export function HolidayModal({
             setContentSource(res.source);
             markExplored(dateKey);
           }
-        } else if (activeHoliday) {
+        } else if (activeHolidayName && activeHolidayReligion) {
           const res = await getHolidayInsight(
-            activeHoliday.name,
-            activeHoliday.religion,
+            activeHolidayName,
+            activeHolidayReligion,
             forceRefresh
           );
           if (!cancelled) {
@@ -175,7 +201,16 @@ export function HolidayModal({
     return () => {
       cancelled = true;
     };
-  }, [activeHoliday, date, dateKey, isDailyReflection, markExplored, forceRefresh, refreshNonce]);
+  }, [
+    activeHolidayId,
+    activeHolidayName,
+    activeHolidayReligion,
+    dateKey,
+    isDailyReflection,
+    markExplored,
+    forceRefresh,
+    refreshNonce,
+  ]);
 
   const triggerRefresh = () => {
     setRefreshState((prev) => ({
@@ -277,12 +312,108 @@ export function HolidayModal({
     setReadingProgress(Math.min(1, Math.max(0, el.scrollTop / maxScroll)));
   };
 
+  const handleDownloadHandout = () => {
+    const dateFormatted = format(date, 'EEEE d MMMM yyyy', { locale: it });
+    const lines: string[] = [];
+
+    if (isDailyReflection && dailyReflection) {
+      lines.push(`# Spunto Interreligioso del Giorno — ${dateFormatted}`);
+      lines.push('');
+      lines.push(`**Tema:** ${dailyReflection.tema}`);
+      lines.push('');
+      lines.push(dailyReflection.riflessione);
+      lines.push('');
+      lines.push(`> «${dailyReflection.citazione.testo}»`);
+      lines.push(`> — **${dailyReflection.citazione.autore}** (${dailyReflection.citazione.tradizione})`);
+      lines.push('');
+      lines.push('## Spunto di discussione per la classe');
+      lines.push(`«${dailyReflection.domanda}»`);
+      if (currentNote.trim()) {
+        lines.push('');
+        lines.push('## Appunti per la lezione');
+        lines.push(currentNote.trim());
+      }
+      if (dailyReflection.quiz) {
+        lines.push('');
+        lines.push('## Quiz di comprensione');
+        lines.push(`**Domanda:** ${dailyReflection.quiz.domanda}`);
+        dailyReflection.quiz.opzioni.forEach((opt, i) => {
+          lines.push(`${i + 1}. ${opt}`);
+        });
+        lines.push('');
+        lines.push(
+          `**Soluzione docente:** ${dailyReflection.quiz.rispostaCorretta + 1}. ${dailyReflection.quiz.opzioni[dailyReflection.quiz.rispostaCorretta]} — ${dailyReflection.quiz.spiegazione}`
+        );
+      }
+      downloadTextFile(
+        `scheda-spunto-${dateKey}.md`,
+        lines.join('\n'),
+        'text/markdown;charset=utf-8'
+      );
+      setCopyFeedback('Scheda didattica (.md) scaricata');
+    } else if (activeHoliday && insight) {
+      lines.push(`# ${activeHoliday.name} (${activeHoliday.religion})`);
+      lines.push(`*${dateFormatted} · EduReligioni*`);
+      lines.push('');
+      lines.push('## Significato storico e spirituale');
+      lines.push(insight.significato);
+      lines.push('');
+      lines.push('## Pratiche e tradizioni');
+      insight.pratiche.forEach((p, i) => {
+        lines.push(`${i + 1}. ${p}`);
+      });
+      lines.push('');
+      lines.push('## Collegamento interdisciplinare');
+      lines.push(insight.collegamento);
+      lines.push('');
+      lines.push('## Spunto di riflessione per la classe');
+      lines.push(`«${insight.domanda}»`);
+      if (currentNote.trim()) {
+        lines.push('');
+        lines.push('## Appunti per la lezione');
+        lines.push(currentNote.trim());
+      }
+      if (insight.quiz) {
+        lines.push('');
+        lines.push('## Verifica di comprensione');
+        lines.push(`**Domanda:** ${insight.quiz.domanda}`);
+        insight.quiz.opzioni.forEach((opt, i) => {
+          lines.push(`${i + 1}. ${opt}`);
+        });
+        lines.push('');
+        lines.push(
+          `**Soluzione docente:** ${insight.quiz.rispostaCorretta + 1}. ${insight.quiz.opzioni[insight.quiz.rispostaCorretta]} — ${insight.quiz.spiegazione}`
+        );
+      }
+      const slug = activeHoliday.name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '');
+      downloadTextFile(
+        `scheda-${slug || 'festivita'}-${dateKey}.md`,
+        lines.join('\n'),
+        'text/markdown;charset=utf-8'
+      );
+      setCopyFeedback('Scheda didattica (.md) scaricata');
+    } else {
+      return;
+    }
+
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopyFeedback(null);
+      copyTimerRef.current = null;
+    }, 2500);
+  };
+
   const handlePrint = () => {
     window.print();
   };
 
   const headerColorClass = isDailyReflection
-    ? 'bg-[#161922] text-white'
+    ? 'bg-modal-header text-white'
     : RELIGION_COLORS[activeHoliday!.religion];
 
   const headerTitle = isDailyReflection ? 'Spunto Quotidiano' : activeHoliday!.name;
@@ -319,19 +450,21 @@ export function HolidayModal({
 
       {/* Modal Window */}
       <motion.div
+        ref={dialogRef}
+        tabIndex={-1}
         initial={{ opacity: 0, scale: 0.96, y: 12 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.96, y: 12 }}
         transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
         className={cn(
-          'relative w-full bg-surface rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh] border border-hairline print-modal-card transition-[max-width] duration-200',
+          'relative w-full bg-surface rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh] border border-hairline print-modal-card transition-[max-width] duration-200 focus:outline-none',
           largeText ? 'max-w-4xl' : 'max-w-2xl'
         )}
       >
         {/* Header */}
         <div
           className={cn(
-            'shrink-0 p-5 sm:p-7 flex items-start justify-between gap-4 relative transition-colors duration-200 print-modal-header',
+            'shrink-0 p-5 sm:p-7 flex flex-col sm:flex-row sm:items-start justify-between gap-4 relative transition-colors duration-200 print-modal-header',
             headerColorClass
           )}
         >
@@ -353,13 +486,13 @@ export function HolidayModal({
             </h2>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0 print-hide">
+          <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-start print-hide">
             <button
               type="button"
               onClick={() => setLargeText((prev) => !prev)}
               aria-pressed={largeText}
               className={cn(
-                'p-2 sm:p-2.5 rounded-lg transition-colors text-white cursor-pointer',
+                'p-2 sm:p-2.5 rounded-lg transition-colors text-white cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white',
                 largeText ? 'bg-white/30' : 'bg-white/15 hover:bg-white/25'
               )}
               title={largeText ? 'Riduci dimensione testo' : 'Testo grande per LIM / proiezione'}
@@ -370,8 +503,19 @@ export function HolidayModal({
 
             <button
               type="button"
+              onClick={handleDownloadHandout}
+              disabled={loading || (!insight && !dailyReflection)}
+              className="p-2 sm:p-2.5 bg-white/15 hover:bg-white/25 disabled:opacity-40 rounded-lg transition-colors text-white cursor-pointer disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              title="Scarica scheda didattica completa (.md)"
+              aria-label="Scarica scheda didattica completa in formato Markdown"
+            >
+              <Download className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
               onClick={handlePrint}
-              className="p-2 sm:p-2.5 bg-white/15 hover:bg-white/25 rounded-lg transition-colors text-white cursor-pointer"
+              className="p-2 sm:p-2.5 bg-white/15 hover:bg-white/25 rounded-lg transition-colors text-white cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
               title="Stampa scheda didattica"
               aria-label="Stampa scheda didattica"
             >
@@ -381,7 +525,7 @@ export function HolidayModal({
             <button
               type="button"
               onClick={handleCopyDirectLink}
-              className="p-2 sm:p-2.5 bg-white/15 hover:bg-white/25 rounded-lg transition-colors text-white cursor-pointer"
+              className="p-2 sm:p-2.5 bg-white/15 hover:bg-white/25 rounded-lg transition-colors text-white cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
               title="Copia link diretto a questa data"
               aria-label="Copia link diretto a questa data"
             >
@@ -391,7 +535,7 @@ export function HolidayModal({
             <button
               type="button"
               onClick={handleCopySummary}
-              className="p-2 sm:p-2.5 bg-white/15 hover:bg-white/25 rounded-lg transition-colors text-white cursor-pointer"
+              className="p-2 sm:p-2.5 bg-white/15 hover:bg-white/25 rounded-lg transition-colors text-white cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
               title="Copia spunto per la classe"
               aria-label="Copia spunto per la classe"
             >
@@ -405,7 +549,7 @@ export function HolidayModal({
             <button
               type="button"
               onClick={onClose}
-              className="p-2 sm:p-2.5 bg-white/15 hover:bg-white/25 rounded-lg transition-colors text-white cursor-pointer"
+              className="p-2 sm:p-2.5 bg-white/15 hover:bg-white/25 rounded-lg transition-colors text-white cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
               title="Chiudi (Esc)"
               aria-label="Chiudi finestra"
             >
@@ -505,13 +649,24 @@ export function HolidayModal({
           className="p-6 sm:p-8 overflow-y-auto flex-1 min-h-0 bg-canvas text-ink print-modal-scroll"
         >
           {loading && (
-            <div className="flex flex-col items-center justify-center py-16 text-ink-muted">
-              <Loader2 className="w-8 h-8 animate-spin mb-4 text-accent" />
-              <p className="font-medium text-sm text-ink-secondary">
-                Preparazione scheda didattica...
-              </p>
-              <p className="text-xs text-ink-muted mt-1">
-                Approfondimenti storici e verifica interattiva
+            <div className="space-y-5" role="status" aria-live="polite" aria-label="Preparazione scheda didattica in corso">
+              <div className="bg-surface p-6 rounded-xl border border-hairline space-y-3.5">
+                <div className="skeleton-line h-4 w-48" />
+                <div className="skeleton-line h-3.5 w-full" />
+                <div className="skeleton-line h-3.5 w-11/12" />
+                <div className="skeleton-line h-3.5 w-4/5" />
+                <div className="pt-2 space-y-2.5">
+                  <div className="skeleton-line h-3.5 w-full" />
+                  <div className="skeleton-line h-3.5 w-5/6" />
+                </div>
+              </div>
+              <div className="bg-surface p-6 rounded-xl border border-hairline space-y-3">
+                <div className="skeleton-line h-4 w-40" />
+                <div className="skeleton-line h-3.5 w-full" />
+                <div className="skeleton-line h-3.5 w-3/4" />
+              </div>
+              <p className="text-center text-xs text-ink-muted">
+                Preparazione scheda didattica e verifica interattiva...
               </p>
             </div>
           )}
@@ -539,6 +694,9 @@ export function HolidayModal({
                     <img
                       src={themeImage.src}
                       alt={themeImage.alt}
+                      width={1200}
+                      height={670}
+                      decoding="async"
                       onError={() => setImgError(true)}
                       className="w-full h-full object-cover"
                       referrerPolicy="no-referrer"
@@ -696,13 +854,67 @@ export function HolidayModal({
                       className={cn('flex items-start gap-3 text-ink-secondary', bodyTextClass)}
                     >
                       <span className="text-emerald-700 dark:text-emerald-400 font-bold text-xs mt-1.5 tabular-nums shrink-0">
-                        0{idx + 1}.
+                        {String(idx + 1).padStart(2, '0')}.
                       </span>
                       <span>{pratica}</span>
                     </li>
                   ))}
                 </ul>
               </section>
+
+              {/* Multi-Year Observance Timeline (2026–2035) */}
+              {multiYearDates.length > 1 && (
+                <section className="bg-surface p-5 sm:p-6 rounded-xl border border-hairline space-y-3.5 print-hide">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-accent font-semibold">
+                      <History className="w-4 h-4 shrink-0" />
+                      <h3 className="text-base font-display">
+                        Spostamento nel decennio ({MIN_CALENDAR_YEAR}–{MAX_CALENDAR_YEAR})
+                      </h3>
+                    </div>
+                    <span className="text-xs text-ink-muted tabular-nums">
+                      {multiYearDates.length} ricorrenze
+                    </span>
+                  </div>
+
+                  {calendarSystemNote && (
+                    <p className="text-xs text-ink-secondary leading-relaxed">
+                      {calendarSystemNote}
+                    </p>
+                  )}
+
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                    {multiYearDates.map((occ) => {
+                      const isCurrent = occ.holiday.date === dateKey && occ.year === currentYear;
+                      return (
+                        <button
+                          key={occ.holiday.id}
+                          type="button"
+                          onClick={() => onJumpToDate?.(occ.dateObj, occ.holiday)}
+                          disabled={!onJumpToDate || isCurrent}
+                          aria-current={isCurrent ? 'date' : undefined}
+                          className={cn(
+                            'px-3 py-2 rounded-lg border text-left transition-colors tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
+                            isCurrent
+                              ? 'bg-accent-soft border-accent-border text-accent font-semibold cursor-default'
+                              : 'bg-surface-subtle border-hairline hover:border-accent hover:bg-surface-hover text-ink cursor-pointer'
+                          )}
+                          title={
+                            isCurrent
+                              ? `Anno attualmente aperto (${occ.year})`
+                              : `Apri ${occ.holiday.name} nel ${occ.year}`
+                          }
+                        >
+                          <div className="text-[11px] font-semibold text-ink-muted">{occ.year}</div>
+                          <div className="text-xs font-bold capitalize mt-0.5">
+                            {format(occ.dateObj, 'd MMM', { locale: it })}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
 
               {/* Interdisciplinary Connections */}
               <section className="bg-ochre-soft p-6 rounded-xl border border-ochre-border">
